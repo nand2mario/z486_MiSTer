@@ -1468,7 +1468,8 @@ always @(posedge clk) begin
 	v2  <= (v < comp_x2[15:0]) ? (v * comp_a2) : (((v - comp_x2[15:0])/comp_f2) + comp_b2[15:0]);
 	vs1 <= vs;
 
-	v3  <= mode ? v2 : v1;
+	// The curve reaches 32768..32771 at the top of the range: saturate, or the sign flips
+	v3  <= (mode ? v2[15] : v1[15]) ? 16'h7FFF : mode ? v2 : v1;
 	vs3 <= vs1;
 
 	out <= vs3 ? -v3 : v3;
