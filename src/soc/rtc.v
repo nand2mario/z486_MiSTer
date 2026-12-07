@@ -62,12 +62,18 @@ reg ce_8192hz;
 reg [27:0] ce_8192hz_sum = 0;   // module scope: a block-local `automatic` accumulator
                                 // re-initializes to 0 every clock (Verilator, and per SV
                                 // semantics) so ce_8192hz never fired and the RTC froze.
+wire [28:0] ce_8192hz_next = {1'b0, ce_8192hz_sum} + 29'd8192;
+// Race-free 8192 Hz clock enable using non-blocking updates.
 always @(posedge clk) begin
-	ce_8192hz = 0;
-	ce_8192hz_sum = ce_8192hz_sum + 28'd8192;
-	if(ce_8192hz_sum >= clk_rate) begin
-		ce_8192hz_sum = ce_8192hz_sum - clk_rate;
-		ce_8192hz = 1;
+	if (rst_n == 1'b0) begin
+		ce_8192hz     <= 1'b0;
+		ce_8192hz_sum <= 28'd0;
+	end else if (ce_8192hz_next >= {1'b0, clk_rate}) begin
+		ce_8192hz_sum <= ce_8192hz_next[27:0] - clk_rate;
+		ce_8192hz     <= 1'b1;
+	end else begin
+		ce_8192hz_sum <= ce_8192hz_next[27:0];
+		ce_8192hz     <= 1'b0;
 	end
 end
 
