@@ -537,10 +537,22 @@ static int match_write(uint32_t phys, uint8_t val) {
          * one, stopping at the match: a REP string is one instruction with
          * up to millions of writes, which z486 does in order. */
         size_t end = exp_w.head;
+        int grp_silent_done = 0;
         for (; end < exp_w.tail && exp_w.v[end].grp == grp; end++) {
             ev_t *e = &exp_w.v[end];
             if (e->done || e->addr != phys) continue;
             if (e->val != val) {
+                if (e->silent) {
+                    int all_s = 1;
+                    size_t g_end = exp_w.head;
+                    for (; g_end < exp_w.tail && exp_w.v[g_end].grp == grp; g_end++)
+                        if (!exp_w.v[g_end].done && !exp_w.v[g_end].silent) { all_s = 0; break; }
+                    if (all_s) {
+                        for (size_t i = exp_w.head; i < g_end; i++) exp_w.v[i].done = 1;
+                        grp_silent_done = 1;
+                        break;
+                    }
+                }
                 if (!(x87_lenient && e->fpu)) {
                     fail("write %08x: z486 %02x, reference %02x (instruction #%llu)", phys, val, e->val,
                          (unsigned long long)grp);
@@ -555,6 +567,7 @@ static int match_write(uint32_t phys, uint8_t val) {
             advance_exp();
             return COSIM_OK;
         }
+        if (grp_silent_done) continue;
         /* z486 rewrote a byte with its value: no effect. */
         if (in_ram(phys) && ram[phys & rammask] == val)
             return COSIM_OK;

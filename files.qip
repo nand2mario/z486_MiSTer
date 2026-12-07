@@ -2,24 +2,39 @@ set_global_assignment -name QIP_FILE backend.qip
 
 set_global_assignment -name SYSTEMVERILOG_FILE z486_mister.sv
 
+set_global_assignment -name MIF_FILE src/z486/dispatch_op.mif
+set_global_assignment -name MIF_FILE src/z486/dispatch_grp.mif
+set_global_assignment -name MIF_FILE src/z486/ucode.mif
+set_global_assignment -name MIF_FILE src/z486/x87/x87_ucode.mif
+set_global_assignment -name MIF_FILE src/z486/x87/x87_command_decode.mif
+set_global_assignment -name MIF_FILE src/z486/x87/x87_logexp_tables.mif
+
 set_global_assignment -name SYSTEMVERILOG_FILE src/z486/z486_pkg.sv
-set_global_assignment -name SYSTEMVERILOG_FILE src/z486/ucode_rom.sv
+set_global_assignment -name SYSTEMVERILOG_FILE src/z486/z486_roms.sv
 set_global_assignment -name SYSTEMVERILOG_FILE src/z486/cpu_throttle.sv
-set_global_assignment -name SYSTEMVERILOG_FILE src/z486/interrupt_controller.sv
-set_global_assignment -name SYSTEMVERILOG_FILE src/z486/alu.sv
-set_global_assignment -name SYSTEMVERILOG_FILE src/z486/shifter.sv
-set_global_assignment -name SYSTEMVERILOG_FILE src/z486/mul_div.sv
-set_global_assignment -name SYSTEMVERILOG_FILE src/z486/decoder.sv
 set_global_assignment -name SYSTEMVERILOG_FILE src/z486/dsp_mul.sv
+set_global_assignment -name SYSTEMVERILOG_FILE src/z486/z486_eu2_sidecar.sv
+set_global_assignment -name SYSTEMVERILOG_FILE src/z486/z486_eu3_x87.sv
+set_global_assignment -name SYSTEMVERILOG_FILE src/z486/z486_btb_pf.sv
+set_global_assignment -name SYSTEMVERILOG_FILE src/z486/z486_decoder.sv
+set_global_assignment -name SYSTEMVERILOG_FILE src/z486/z486_mmu_arb.sv
+set_global_assignment -name SYSTEMVERILOG_FILE src/z486/z486_prot_pm.sv
+set_global_assignment -name SYSTEMVERILOG_FILE src/z486/memory.sv
+set_global_assignment -name SYSTEMVERILOG_FILE src/z486/bus_unit.sv
+set_global_assignment -name SYSTEMVERILOG_FILE src/z486/cache_unit.sv
+set_global_assignment -name SYSTEMVERILOG_FILE src/z486/l1_cache.sv
 set_global_assignment -name SYSTEMVERILOG_FILE src/z486/l1_icache.sv
 set_global_assignment -name SYSTEMVERILOG_FILE src/z486/paging_tlb.sv
-set_global_assignment -name SYSTEMVERILOG_FILE src/z486/paging_unit.sv
 set_global_assignment -name SYSTEMVERILOG_FILE src/z486/paging_walker.sv
-set_global_assignment -name SYSTEMVERILOG_FILE src/z486/prefetch.sv
-set_global_assignment -name SYSTEMVERILOG_FILE src/z486/protection.sv
-set_global_assignment -name SYSTEMVERILOG_FILE src/z486/segmentation_unit.sv
-set_global_assignment -name SYSTEMVERILOG_FILE src/z486/x87/x87_unit.sv
+set_global_assignment -name SYSTEMVERILOG_FILE src/z486/x87/x87_pkg.sv
+set_global_assignment -name SYSTEMVERILOG_FILE src/z486/x87/x87_ucode_pkg.sv
+set_global_assignment -name SYSTEMVERILOG_FILE src/z486/x87/x87_ucode_rom.sv
+set_global_assignment -name SYSTEMVERILOG_FILE src/z486/x87/x87_sequencer.sv
+set_global_assignment -name SYSTEMVERILOG_FILE src/z486/x87/x87_executor.sv
+set_global_assignment -name SYSTEMVERILOG_FILE src/z486/x87/x87_transfer_fifo.sv
+set_global_assignment -name SYSTEMVERILOG_FILE src/z486/x87/x87_stack_mem.sv
+set_global_assignment -name SYSTEMVERILOG_FILE src/z486/x87/x87_command_rom.sv
+set_global_assignment -name SYSTEMVERILOG_FILE src/z486/x87/x87_control.sv
 set_global_assignment -name SYSTEMVERILOG_FILE src/z486/z486.sv
 
-set_global_assignment -name MISC_FILE src/z486/ucode.mif
 set_global_assignment -name SDC_FILE z486_mister.sdc

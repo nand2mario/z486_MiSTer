@@ -1030,74 +1030,50 @@ assign debug_bios_loaded_o = debug_bios_loaded;
 assign debug_first_instruction_o = debug_first_instruction;
 
 // Co-simulation taps (verilator/cosim_host.cpp).
-assign cosim_cpu_reset_n      = system_i.z486_cpu.reset_n;
-assign cosim_issue            = system_i.z486_cpu.i_issue && !system_i.z486_cpu.stall;
-assign cosim_issue_eip        = system_i.z486_cpu.EIP;
-// IRET's last micro-op can write CS on the same edge that issues the target.
-// Like EIP, the logical issue PC must include that pending write, not dbg_cs.
-always_comb begin
-    cosim_issue_cs = system_i.z486_cpu.CS;
-    if (system_i.z486_cpu.uc_exec) begin
-        case (system_i.z486_cpu.uc_dest)
-            z486_pkg::DEST_CS:
-                if (system_i.z486_cpu.pe && !system_i.z486_cpu.vm)
-                    cosim_issue_cs[15:2] = system_i.z486_cpu.cs_source_value[15:2];
-                else
-                    cosim_issue_cs = system_i.z486_cpu.cs_source_value;
-            z486_pkg::DEST_USTEP_TASK_CS:
-                cosim_issue_cs = system_i.z486_cpu.cs_source_value;
-            z486_pkg::DEST_CR0:
-                if (!system_i.z486_cpu.CR0[0] &&
-                    (system_i.z486_cpu.uc_source == z486_pkg::SRC_IRF2 ?
-                        system_i.z486_cpu.IND[0] : system_i.z486_cpu.dest_value[0]))
-                    cosim_issue_cs[1:0] = 2'b00;
-            default: ;
-        endcase
-        if (system_i.z486_cpu.prot_transition.copy_stack_dpl &&
-            system_i.z486_cpu.prot_transition.active)
-            cosim_issue_cs[1:0] = system_i.z486_cpu.prot_transition.copy_dpl;
-    end
-end
-assign cosim_ecx              = system_i.z486_cpu.data_unit_inst.gpr_capture_view[1];
-assign cosim_eflags           = system_i.z486_cpu.eflags_fwd;
-assign cosim_a20              = system_i.z486_cpu.a20_enable;
-assign cosim_x87_on           = !system_i.z486_cpu.x87_off;
-assign cosim_rpti             = system_i.z486_cpu.uc_addr == 12'h208;  // RPTI
-assign cosim_dreq_acc         = system_i.z486_cpu.dcache_req_valid && system_i.z486_cpu.dcache_req_accepted;
-assign cosim_dreq_write       = system_i.z486_cpu.dcache_req_write;
-assign cosim_dreq_addr        = system_i.z486_cpu.dcache_req_phys_addr_raw;
-assign cosim_dreq_be          = system_i.z486_cpu.dcache_req_be;
-assign cosim_dreq_wdata       = system_i.z486_cpu.dcache_req_wdata;
+assign cosim_cpu_reset_n       = system_i.z486_cpu.reset_n;
+assign cosim_issue             = system_i.z486_cpu.cosim_issue_now;
+assign cosim_issue_eip         = system_i.z486_cpu.cosim_issue_eip_now;
+assign cosim_issue_cs          = system_i.z486_cpu.cosim_issue_cs_now;
+assign cosim_ecx               = system_i.z486_cpu.cosim_ecx_now;
+assign cosim_eflags            = system_i.z486_cpu.cosim_eflags_now;
+assign cosim_a20               = system_i.z486_cpu.a20_enable;
+assign cosim_x87_on            = !system_i.z486_cpu.x87_off;
+assign cosim_rpti              = system_i.z486_cpu.cosim_rpti_now;
+assign cosim_dreq_acc          = system_i.z486_cpu.dcache_req_valid && system_i.z486_cpu.dcache_req_accepted;
+assign cosim_dreq_write        = system_i.z486_cpu.dcache_req_write;
+assign cosim_dreq_addr         = system_i.z486_cpu.dcache_req_phys_addr_raw;
+assign cosim_dreq_be           = system_i.z486_cpu.dcache_req_be;
+assign cosim_dreq_wdata        = system_i.z486_cpu.dcache_req_wdata;
 assign cosim_dreq_wdata_direct = system_i.z486_cpu.dcache_direct_wdata;
-assign cosim_dreq_kind        = {system_i.z486_cpu.paging_inst.walk_biu_pending,
-                                 system_i.z486_cpu.dcache_req_is_vga_mem,
-                                 system_i.z486_cpu.dcache_req_is_x87,
-                                 system_i.z486_cpu.dcache_req_is_inta,
-                                 system_i.z486_cpu.dcache_req_is_io};
-assign cosim_drd_done         = system_i.z486_cpu.dcache_read_complete;
-assign cosim_drd_data         = system_i.z486_cpu.dcache_rdata;
-assign cosim_fst_acc          = system_i.z486_cpu.fast_store_valid && system_i.z486_cpu.fast_store_accepted;
-assign cosim_fst_addr         = system_i.z486_cpu.memory_inst.fast_store_phys_addr_raw;
-assign cosim_fst_be           = system_i.z486_cpu.fast_store_be;
-assign cosim_fst_wdata        = system_i.z486_cpu.fast_store_wdata;
-assign cosim_dma_wr           = system_i.ext_mem1_valid && system_i.ext_mem1_write && system_i.ext_mem1_ready;
-assign cosim_dma_addr         = system_i.ext_mem1_addr;
-assign cosim_dma_be           = system_i.ext_mem1_be;
-assign cosim_dma_wdata        = system_i.ext_mem1_din;
-assign cosim_gprs             = {system_i.z486_cpu.data_unit_inst.gpr_capture_view[7],
-                                 system_i.z486_cpu.data_unit_inst.gpr_capture_view[6],
-                                 system_i.z486_cpu.data_unit_inst.gpr_capture_view[5],
-                                 system_i.z486_cpu.data_unit_inst.gpr_capture_view[4],
-                                 system_i.z486_cpu.data_unit_inst.gpr_capture_view[3],
-                                 system_i.z486_cpu.data_unit_inst.gpr_capture_view[2],
-                                 system_i.z486_cpu.data_unit_inst.gpr_capture_view[1],
-                                 system_i.z486_cpu.data_unit_inst.gpr_capture_view[0]};
-assign cosim_bus_quiet        = !system_i.z486_cpu.valid &&
-                                system_i.z486_cpu.memory_inst.dcache_stores_drained &&
-                                !system_i.z486_cpu.memory_inst.dcache_read_pending &&
-                                !system_i.z486_cpu.memory_inst.icache_read_pending &&
-                                !system_i.z486_cpu.memory_inst.direct_rd_pending &&
-                                !system_i.z486_cpu.paging_inst.walk_biu_pending;
+assign cosim_dreq_kind         = {system_i.z486_cpu.walk_biu_pending,
+                                  system_i.z486_cpu.dcache_req_is_vga_mem,
+                                  1'b0,
+                                  system_i.z486_cpu.dcache_req_is_inta,
+                                  system_i.z486_cpu.dcache_req_is_io};
+assign cosim_drd_done          = system_i.z486_cpu.dcache_read_complete;
+assign cosim_drd_data          = system_i.z486_cpu.dcache_rdata;
+assign cosim_fst_acc           = system_i.z486_cpu.fast_store_valid && system_i.z486_cpu.fast_store_accepted;
+assign cosim_fst_addr          = system_i.z486_cpu.memory_inst.fast_store_phys_addr_raw;
+assign cosim_fst_be            = system_i.z486_cpu.fast_store_be;
+assign cosim_fst_wdata         = system_i.z486_cpu.fast_store_wdata;
+assign cosim_dma_wr            = system_i.ext_mem1_valid && system_i.ext_mem1_write && system_i.ext_mem1_ready;
+assign cosim_dma_addr          = system_i.ext_mem1_addr;
+assign cosim_dma_be            = system_i.ext_mem1_be;
+assign cosim_dma_wdata         = system_i.ext_mem1_din;
+assign cosim_gprs              = {system_i.z486_cpu.gpr[7],
+                                  system_i.z486_cpu.gpr[6],
+                                  system_i.z486_cpu.gpr[5],
+                                  system_i.z486_cpu.gpr[4],
+                                  system_i.z486_cpu.gpr[3],
+                                  system_i.z486_cpu.gpr[2],
+                                  system_i.z486_cpu.gpr[1],
+                                  system_i.z486_cpu.gpr[0]};
+assign cosim_bus_quiet         = !system_i.z486_cpu.valid &&
+                                 system_i.z486_cpu.memory_inst.dcache_stores_drained &&
+                                 !system_i.z486_cpu.memory_inst.dcache_read_pending &&
+                                 !system_i.z486_cpu.memory_inst.icache_read_pending &&
+                                 !system_i.z486_cpu.memory_inst.direct_rd_pending &&
+                                 !system_i.z486_cpu.walk_biu_pending;
 
 `ifdef VERILATOR
 // Portable snapshots (verilator/snapshot.cpp): the co-simulation reference's
@@ -1109,50 +1085,35 @@ assign cosim_bus_quiet        = !system_i.z486_cpu.valid &&
 import "DPI-C" function int unsigned cosim_arch_word(input int idx);
 export "DPI-C" task cosim_load_arch;
 task cosim_load_arch;
-	z486_pkg::seg_desc_t d;
-	logic [31:0] a;
-	system_i.z486_cpu.data_unit_inst.eax = cosim_arch_word(0);
-	system_i.z486_cpu.data_unit_inst.ecx = cosim_arch_word(1);
-	system_i.z486_cpu.data_unit_inst.edx = cosim_arch_word(2);
-	system_i.z486_cpu.data_unit_inst.ebx = cosim_arch_word(3);
-	system_i.z486_cpu.data_unit_inst.esp = cosim_arch_word(4);
-	system_i.z486_cpu.data_unit_inst.ebp = cosim_arch_word(5);
-	system_i.z486_cpu.data_unit_inst.esi = cosim_arch_word(6);
-	system_i.z486_cpu.data_unit_inst.edi = cosim_arch_word(7);
-	system_i.z486_cpu.EIP = cosim_arch_word(8);
-	system_i.z486_cpu.data_unit_inst.eflags = cosim_arch_word(9);
-	system_i.z486_cpu.CR0 = cosim_arch_word(10);
-	system_i.z486_cpu.CR2 = cosim_arch_word(11);
-	system_i.z486_cpu.CR3 = cosim_arch_word(12);
-	system_i.z486_cpu.DR6 = cosim_arch_word(13);
-	system_i.z486_cpu.DR7 = cosim_arch_word(14);
-	system_i.z486_cpu.seg_unit.gdt_base = cosim_arch_word(15);
-	system_i.z486_cpu.seg_unit.gdt_limit = cosim_arch_word(16);
-	system_i.z486_cpu.seg_unit.idt_base = cosim_arch_word(17);
-	system_i.z486_cpu.seg_unit.idt_limit = cosim_arch_word(18);
-	system_i.z486_cpu.ES = cosim_arch_word(19);
-	system_i.z486_cpu.CS = cosim_arch_word(22);
-	system_i.z486_cpu.SS = cosim_arch_word(25);
-	system_i.z486_cpu.DS = cosim_arch_word(28);
-	system_i.z486_cpu.FS = cosim_arch_word(31);
-	system_i.z486_cpu.GS = cosim_arch_word(34);
-	system_i.z486_cpu.TR = cosim_arch_word(37);
-	system_i.z486_cpu.LDTR = cosim_arch_word(40);
+	logic [31:0] a, c0, ef;
+	for (int r = 0; r < 8; r++) system_i.z486_cpu.gpr[r] = cosim_arch_word(r);
+	system_i.z486_cpu.EIP        = cosim_arch_word(8);
+	system_i.z486_cpu.macro_eip  = cosim_arch_word(8);
+	ef                           = cosim_arch_word(9);
+	c0                           = cosim_arch_word(10);
+	system_i.z486_cpu.EFLAGS     = ef;
+	system_i.z486_cpu.CR0        = c0;
+	system_i.z486_cpu.CR2        = cosim_arch_word(11);
+	system_i.z486_cpu.CR3        = cosim_arch_word(12);
+	system_i.z486_cpu.DR6        = cosim_arch_word(13);
+	system_i.z486_cpu.DR7        = cosim_arch_word(14);
+	system_i.z486_cpu.gdtr_base  = cosim_arch_word(15);
+	system_i.z486_cpu.gdtr_limit = cosim_arch_word(16);
+	system_i.z486_cpu.idtr_base  = cosim_arch_word(17);
+	system_i.z486_cpu.idtr_limit = cosim_arch_word(18);
 	for (int i = 0; i < 8; i++) begin
 		a = cosim_arch_word(21 + 3 * i);
-		d.base = cosim_arch_word(20 + 3 * i);
-		d.limit = a[19:0];
-		d.seg_type = a[23:20];
-		d.S = a[24];
-		d.DPL = a[26:25];
-		d.P = a[27];
-		d.D_B = a[28];
-		d.G = a[29];
-		d.A = a[30];
-		system_i.z486_cpu.seg_unit.desc_cache[i] = d;
+		system_i.z486_cpu.segs[i].sel       = cosim_arch_word(19 + 3 * i);
+		system_i.z486_cpu.segs[i].base      = cosim_arch_word(20 + 3 * i);
+		system_i.z486_cpu.segs[i].limit_raw = a[19:0];
+		system_i.z486_cpu.segs[i].flags     = {a[23:20], a[24], a[26:25], a[27], a[28], a[29], a[30], 5'b00000};
 	end
-	// Fetch resumes at CS:EIP (a linear address, as after a far jump).
-	system_i.z486_cpu.prefetch_inst.pf_fetch_addr = cosim_arch_word(20 + 3 * 1) + cosim_arch_word(8);
+	system_i.z486_cpu.cpl = c0[0] ? (ef[17] ? 2'd3 : cosim_arch_word(25)[1:0]) : 2'd0;
+	system_i.z486_cpu.prefetch_inst.pf_eip = cosim_arch_word(8);
+	system_i.z486_cpu.prefetch_inst.d1_eip = cosim_arch_word(8);
+	system_i.z486_cpu.prefetch_inst.q_cnt  = 6'd0;
+	system_i.z486_cpu.prefetch_inst.rd_ptr = 5'd0;
+	system_i.z486_cpu.prefetch_inst.wr_ptr = 5'd0;
 endtask
 `endif
 
