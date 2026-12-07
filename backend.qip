@@ -1,6 +1,8 @@
 set_global_assignment -name SEARCH_PATH src
 
 set_global_assignment -name SYSTEMVERILOG_FILE src/system.sv
+set_global_assignment -name SYSTEMVERILOG_FILE src/z486_hw_debug.sv
+set_global_assignment -name VERILOG_FILE src/common/z486_cpu_clock_gate.v
 set_global_assignment -name SYSTEMVERILOG_FILE src/iobus_adapter.sv
 set_global_assignment -name SYSTEMVERILOG_FILE src/soc/sysctl.sv
 set_global_assignment -name SYSTEMVERILOG_FILE src/pic_inta_bridge.sv

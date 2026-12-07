@@ -588,6 +588,11 @@ end
 
 wire reset;
 wire clk_100m;
+wire        dbg_reg_wr;
+wire  [5:0] dbg_reg_waddr;
+wire [31:0] dbg_reg_wdata;
+wire  [5:0] dbg_reg_raddr;
+wire [31:0] dbg_reg_rdata;
 
 sysmem_lite sysmem
 (
@@ -634,7 +639,15 @@ sysmem_lite sysmem
 	.vbuf_write(vbuf_write),
 	.vbuf_readdata(vbuf_readdata),
 	.vbuf_readdatavalid(vbuf_readdatavalid),
-	.vbuf_read(vbuf_read)
+	.vbuf_read(vbuf_read),
+
+	// 256B hardware debugger control window at 0xFF200000 (clk_sys domain)
+	.dbg_clk(clk_sys),
+	.dbg_reg_wr(dbg_reg_wr),
+	.dbg_reg_waddr(dbg_reg_waddr),
+	.dbg_reg_wdata(dbg_reg_wdata),
+	.dbg_reg_raddr(dbg_reg_raddr),
+	.dbg_reg_rdata(dbg_reg_rdata)
 );
 
 wire [28:0] ram2_address;
@@ -1880,7 +1893,13 @@ emu emu
 	.UART_DSR(uart_dtr),
 
 	.USER_OUT(user_out),
-	.USER_IN(user_in)
+	.USER_IN(user_in),
+
+	.DBG_REG_WR(dbg_reg_wr),
+	.DBG_REG_WADDR(dbg_reg_waddr),
+	.DBG_REG_WDATA(dbg_reg_wdata),
+	.DBG_REG_RADDR(dbg_reg_raddr),
+	.DBG_REG_RDATA(dbg_reg_rdata)
 );
 
 endmodule

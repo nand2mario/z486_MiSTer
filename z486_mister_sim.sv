@@ -455,6 +455,8 @@ split_sdram_backend #(
 	.mem1_din(guest_mem1_din), .mem1_dout(guest_mem1_dout),
 	.mem1_resp_valid(guest_mem1_resp_valid), .mem1_be(guest_mem1_be),
 	.mem1_burstcount(guest_mem1_burstcount),
+	.mem2_valid(1'b0), .mem2_ready(), .mem2_addr(32'd0),
+	.mem2_dout(), .mem2_resp_valid(),
 	.sdram_dq(sdram_dq), .sdram_a(sdram_a), .sdram_ba(sdram_ba),
 	.sdram_dqm(sdram_dqm), .sdram_nwe(sdram_nwe),
 	.sdram_nras(sdram_nras), .sdram_ncas(sdram_ncas),

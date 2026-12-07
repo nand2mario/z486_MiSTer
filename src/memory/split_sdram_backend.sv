@@ -36,6 +36,13 @@ module split_sdram_backend #(
     input   [3:0] mem1_be,
     input   [7:0] mem1_burstcount,
 
+    // Read-only auxiliary port 2 (hardware debugger SDRAM inspection)
+    input         mem2_valid,
+    output        mem2_ready,
+    input  [31:0] mem2_addr,
+    output [31:0] mem2_dout,
+    output        mem2_resp_valid,
+
     inout  [15:0] sdram_dq,
     output [12:0] sdram_a,
     output  [1:0] sdram_ba,
@@ -86,15 +93,15 @@ sdram #(
     .burst_wrap1(1'b0),
     .burst_done1(),
 
-    .valid2(1'b0),
-    .ready2(),
+    .valid2(mem2_valid),
+    .ready2(mem2_ready),
     .wr2(1'b0),
-    .addr2(27'd0),
+    .addr2(mem2_addr[26:0]),
     .din2(32'd0),
-    .dout2(),
-    .resp_valid2(),
-    .be2(4'd0),
-    .burst_cnt2(4'd0),
+    .dout2(mem2_dout),
+    .resp_valid2(mem2_resp_valid),
+    .be2(4'hF),
+    .burst_cnt2(4'd1),
     .burst_wrap2(1'b0),
     .burst_done2(),
 

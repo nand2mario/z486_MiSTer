@@ -99,10 +99,21 @@ module emu
 	input   [6:0] USER_IN,
 	output  [6:0] USER_OUT,
 
-	input         OSD_STATUS
+	input         OSD_STATUS,
+
+	input         DBG_REG_WR,
+	input   [5:0] DBG_REG_WADDR,
+	input  [31:0] DBG_REG_WDATA,
+	input   [5:0] DBG_REG_RADDR,
+	output [31:0] DBG_REG_RDATA
 );
 
 localparam CLOCK_RATE_HZ = 85_000_000;
+`ifdef Z486_DISABLE_HW_DEBUG
+localparam bit ENABLE_HW_DEBUG = 1'b0;
+`else
+localparam bit ENABLE_HW_DEBUG = 1'b1;
+`endif
 localparam DCACHE_SET_BITS = 7;   // dcache size: 8 = 16KB, 7 = 8KB (4 ways x 16B/line)
 localparam DCACHE_LINE_WRAP = 1'b1; // the SDRAM backend wraps line reads (critical word first)
 localparam ICACHE_SET_BITS = 7;   // icache size: 8 = 16KB, 7 = 8KB
@@ -435,6 +446,7 @@ wire [15:0] mgmt_addr;
 wire        mgmt_rd;
 wire        mgmt_wr;
 wire  [7:0] mgmt_req;
+wire  [7:0] core_mgmt_req;
 
 function [7:0] debug_banner_char;
 	input [4:0] index;
@@ -607,6 +619,122 @@ wire        guest_mem1_ready;
 wire        guest_mem1_valid;
 wire        guest_mem1_write;
 
+wire        core_mem0_valid;
+wire        core_mem0_ready;
+wire        core_mem1_valid;
+wire        core_mem1_ready;
+wire        core_ddram_rd;
+wire        core_ddram_we;
+wire  [7:0] core_ddram_burstcnt;
+wire        core_ddram_busy;
+assign DDRAM_BURSTCNT = core_ddram_burstcnt;
+
+wire        dbg_mem2_valid;
+wire        dbg_mem2_ready;
+wire [31:0] dbg_mem2_addr;
+wire [31:0] dbg_mem2_dout;
+wire        dbg_mem2_resp_valid;
+
+wire        clk_cpu_ce;
+wire        clk_cpu;
+wire        dbg_frozen;
+wire  [2:0] core_boot_stage;
+wire  [7:0] core_post_code;
+wire [15:0] core_cpu_cs;
+wire [31:0] core_cpu_eip;
+wire  [4:0] hw_dbg_sel;
+wire [31:0] hw_dbg_data;
+wire        hw_dbg_issue_valid;
+wire [31:0] hw_dbg_issue_eip;
+wire [15:0] hw_dbg_issue_cs;
+wire [11:0] hw_dbg_uip;
+wire        hw_dbg_event_valid;
+wire  [7:0] hw_dbg_event_vector;
+wire        hw_dbg_exc_valid;
+wire  [7:0] hw_dbg_exc_vector;
+wire        hw_dbg_halted;
+wire        hw_dbg_triple_fault;
+wire        hw_dbg_fetch_valid;
+wire [31:0] hw_dbg_fetch_eip;
+
+wire        dbg_run = !reset_sync_r[2] && !status[0] && !ioctl_download &&
+                      core_bios_loaded && !core_soft_reset_req;
+
+z486_cpu_clock_gate u_cpu_clk_gate (
+	.clk_in (clk_sys),
+	.ce     (clk_cpu_ce),
+	.clk_out(clk_cpu)
+);
+
+z486_hw_debug #(
+	.ENABLE_HW_DEBUG(ENABLE_HW_DEBUG),
+	.TRACE_LOG2_DEPTH(9),
+	.CLOCK_RATE_HZ(CLOCK_RATE_HZ)
+) u_hw_debug (
+	.clk                 (clk_sys),
+	.reset               (reset_sync_r[2]),
+	.run                 (dbg_run),
+	.guest_ram_size_code (configured_ram_size),
+	.boot_stage          (core_boot_stage),
+	.bios_loaded         (core_bios_loaded),
+	.first_instruction   (core_first_instruction),
+	.post_code           (core_post_code),
+	.mgmt_active         (mgmt_rd | mgmt_wr),
+	.core_mgmt_req       (core_mgmt_req),
+	.bus_mgmt_req        (mgmt_req),
+	.reg_wr              (DBG_REG_WR),
+	.reg_waddr           (DBG_REG_WADDR),
+	.reg_wdata           (DBG_REG_WDATA),
+	.reg_raddr           (DBG_REG_RADDR),
+	.reg_rdata           (DBG_REG_RDATA),
+	.clk_cpu_ce          (clk_cpu_ce),
+	.dbg_frozen          (dbg_frozen),
+	.bus_sdram_busy      (guest_mem_busy),
+	.core_mem0_valid     (core_mem0_valid),
+	.core_mem0_ready     (core_mem0_ready),
+	.core_mem0_write     (guest_mem0_write),
+	.core_mem0_burstcount(guest_mem0_burstcount),
+	.bus_mem0_valid      (guest_mem0_valid),
+	.bus_mem0_ready      (guest_mem0_ready),
+	.bus_mem0_resp_valid (guest_mem0_resp_valid),
+	.core_mem1_valid     (core_mem1_valid),
+	.core_mem1_ready     (core_mem1_ready),
+	.core_mem1_write     (guest_mem1_write),
+	.core_mem1_burstcount(guest_mem1_burstcount),
+	.bus_mem1_valid      (guest_mem1_valid),
+	.bus_mem1_ready      (guest_mem1_ready),
+	.bus_mem1_resp_valid (guest_mem1_resp_valid),
+	.dbg_mem2_valid      (dbg_mem2_valid),
+	.dbg_mem2_ready      (dbg_mem2_ready),
+	.dbg_mem2_addr       (dbg_mem2_addr),
+	.dbg_mem2_dout       (dbg_mem2_dout),
+	.dbg_mem2_resp_valid (dbg_mem2_resp_valid),
+	.core_ddram_rd       (core_ddram_rd),
+	.core_ddram_we       (core_ddram_we),
+	.core_ddram_burstcnt (core_ddram_burstcnt),
+	.core_ddram_busy     (core_ddram_busy),
+	.bus_ddram_rd        (DDRAM_RD),
+	.bus_ddram_we        (DDRAM_WE),
+	.bus_ddram_busy      (DDRAM_BUSY),
+	.bus_ddram_dout_ready(DDRAM_DOUT_READY),
+	.cpu_dbg_sel         (hw_dbg_sel),
+	.cpu_dbg_data        (hw_dbg_data),
+	.cpu_cs              (core_cpu_cs),
+	.cpu_eip             (core_cpu_eip),
+	.cpu_issue_valid     (hw_dbg_issue_valid),
+	.cpu_issue_eip       (hw_dbg_issue_eip),
+	.cpu_issue_cs        (hw_dbg_issue_cs),
+	.cpu_uip             (hw_dbg_uip),
+	.cpu_event_valid     (hw_dbg_event_valid),
+	.cpu_event_vector    (hw_dbg_event_vector),
+	.cpu_exc_valid       (hw_dbg_exc_valid),
+	.cpu_exc_vector      (hw_dbg_exc_vector),
+	.cpu_halted          (hw_dbg_halted),
+	.cpu_triple_fault    (hw_dbg_triple_fault),
+	.cpu_fetch_valid     (hw_dbg_fetch_valid),
+	.cpu_fetch_eip       (hw_dbg_fetch_eip)
+);
+
 split_sdram_backend #(
 	.FREQ(CLOCK_RATE_HZ),
 	.HAS_DQM(1'b0),
@@ -636,6 +764,11 @@ split_sdram_backend #(
 	.mem1_resp_valid(guest_mem1_resp_valid),
 	.mem1_be(guest_mem1_be),
 	.mem1_burstcount(guest_mem1_burstcount),
+	.mem2_valid(dbg_mem2_valid),
+	.mem2_ready(dbg_mem2_ready),
+	.mem2_addr(dbg_mem2_addr),
+	.mem2_dout(dbg_mem2_dout),
+	.mem2_resp_valid(dbg_mem2_resp_valid),
 	.sdram_dq(SDRAM_DQ),
 	.sdram_a(SDRAM_A),
 	.sdram_ba(SDRAM_BA),
@@ -656,17 +789,18 @@ system #(
 	.ENABLE_CMS(ENABLE_CMS),
 	.ENABLE_SHARED_MAILBOX(1'b1),
 	// DE10-Nano deliberately remains the PC-only build.
-	.ENABLE_VOODOO(1'b0)
+	.ENABLE_VOODOO(1'b0),
+	.ENABLE_HW_DEBUG(ENABLE_HW_DEBUG)
 ) core (
-	.clk_sys             (clk_sys),
+	.clk_sys             (clk_cpu),
 	.reset               (reset_sync_r[2]),
 	.hps_apply_reset     (status[0]),
 	.software_reset      (core_soft_reset_req),
 	.clock_rate          (CLOCK_RATE_HZ),
 
-	.fdd_request         (mgmt_req[7:6]),
-	.ide0_request        (mgmt_req[2:0]),
-	.ide1_request        (mgmt_req[5:3]),
+	.fdd_request         (core_mgmt_req[7:6]),
+	.ide0_request        (core_mgmt_req[2:0]),
+	.ide1_request        (core_mgmt_req[5:3]),
 	.floppy_wp           (status[2:1]),
 	.joystick_dis        (joystick_dis),
 	.joystick_dig_1      (joystick_dig_1),
@@ -692,8 +826,8 @@ system #(
 	.ext_mem0_be         (guest_mem0_be),
 	.ext_mem0_burstcount (guest_mem0_burstcount),
 	.ext_mem0_line_read  (guest_mem0_line_read),
-	.ext_mem0_ready      (guest_mem0_ready),
-	.ext_mem0_valid      (guest_mem0_valid),
+	.ext_mem0_ready      (core_mem0_ready),
+	.ext_mem0_valid      (core_mem0_valid),
 	.ext_mem0_write      (guest_mem0_write),
 	.ext_mem1_addr       (guest_mem1_addr),
 	.ext_mem1_din        (guest_mem1_din),
@@ -701,19 +835,19 @@ system #(
 	.ext_mem1_resp_valid (guest_mem1_resp_valid),
 	.ext_mem1_be         (guest_mem1_be),
 	.ext_mem1_burstcount (guest_mem1_burstcount),
-	.ext_mem1_ready      (guest_mem1_ready),
-	.ext_mem1_valid      (guest_mem1_valid),
+	.ext_mem1_ready      (core_mem1_ready),
+	.ext_mem1_valid      (core_mem1_valid),
 	.ext_mem1_write      (guest_mem1_write),
 
-	.ddram_busy          (DDRAM_BUSY),
-	.ddram_burstcnt      (DDRAM_BURSTCNT),
+	.ddram_busy          (core_ddram_busy),
+	.ddram_burstcnt      (core_ddram_burstcnt),
 	.ddram_addr          (DDRAM_ADDR),
 	.ddram_dout          (DDRAM_DOUT),
 	.ddram_dout_ready    (DDRAM_DOUT_READY),
-	.ddram_rd            (DDRAM_RD),
+	.ddram_rd            (core_ddram_rd),
 	.ddram_din           (DDRAM_DIN),
 	.ddram_be            (DDRAM_BE),
-	.ddram_we            (DDRAM_WE),
+	.ddram_we            (core_ddram_we),
 
 	.sd_clk              (dummy_sd_clk),
 	.sd_cmd              (dummy_sd_cmd),
@@ -853,20 +987,35 @@ system #(
 	.vol_spk             (vol_spk),
 	.vol_en              (vol_en),
 
-	.debug_boot_stage    (),
+	.debug_boot_stage    (core_boot_stage),
 	.debug_sd_error      (),
 	.debug_bios_loaded   (core_bios_loaded),
 	.debug_vga_bios_sig_bad(),
 	.debug_vga_bios_sig_checked(),
 	.debug_first_instruction(core_first_instruction),
-	.debug_post_code     (),
+	.debug_post_code     (core_post_code),
 	.debug_post_write    (),
 
 	.cpu_pe              (),
 	.cpu_vm              (),
-	.cpu_cs              (),
-	.cpu_eip             (),
-	.cpu_cs_base         ()
+	.cpu_cs              (core_cpu_cs),
+	.cpu_eip             (core_cpu_eip),
+	.cpu_cs_base         (),
+
+	.hw_dbg_sel          (hw_dbg_sel),
+	.hw_dbg_data         (hw_dbg_data),
+	.hw_dbg_issue_valid  (hw_dbg_issue_valid),
+	.hw_dbg_issue_eip    (hw_dbg_issue_eip),
+	.hw_dbg_issue_cs     (hw_dbg_issue_cs),
+	.hw_dbg_uip          (hw_dbg_uip),
+	.hw_dbg_event_valid  (hw_dbg_event_valid),
+	.hw_dbg_event_vector (hw_dbg_event_vector),
+	.hw_dbg_exc_valid    (hw_dbg_exc_valid),
+	.hw_dbg_exc_vector   (hw_dbg_exc_vector),
+	.hw_dbg_halted       (hw_dbg_halted),
+	.hw_dbg_triple_fault (hw_dbg_triple_fault),
+	.hw_dbg_fetch_valid  (hw_dbg_fetch_valid),
+	.hw_dbg_fetch_eip    (hw_dbg_fetch_eip)
 	);
 
 synchronizer speaker_out_sync (
@@ -981,7 +1130,7 @@ always @(*) begin
 
 	if (debug_uart_banner_active && debug_uart_fifo_count != 9'd256)
 		debug_uart_enqueue = 1'b1;
-	else if (core_dbg_uart_we && debug_uart_fifo_count != 9'd256)
+	else if (core_dbg_uart_we && clk_cpu_ce && debug_uart_fifo_count != 9'd256)
 		debug_uart_enqueue = 1'b1;
 
 	if (!debug_uart_busy && !debug_uart_wr && debug_uart_fifo_count != 9'd0)
@@ -1044,10 +1193,12 @@ defparam debug_uart_tx_i.uart_freq = 115200;
 
 // ao486 runs the raw VGA stream through the MiSTer helper blocks before handing
 // it to sys_top. Do the same here instead of feeding raw sync/DE directly.
+wire core_ce_pixel_gated = core_ce_pixel & clk_cpu_ce;
+
 video_cleaner video_cleaner
 (
 	.clk_vid            (clk_sys),
-	.ce_pix             (core_ce_pixel),
+	.ce_pix             (core_ce_pixel_gated),
 
 	.R                  (core_r),
 	.G                  (core_g),
@@ -1068,7 +1219,7 @@ video_cleaner video_cleaner
 gamma_fast gamma
 (
 	.clk_vid            (clk_sys),
-	.ce_pix             (core_ce_pixel),
+	.ce_pix             (core_ce_pixel_gated),
 
 	.gamma_bus          (gamma_bus),
 
@@ -1095,7 +1246,7 @@ end
 video_freak video_freak
 (
 	.CLK_VIDEO          (clk_sys),
-	.CE_PIXEL           (core_ce_pixel),
+	.CE_PIXEL           (core_ce_pixel_gated),
 	.VGA_VS             (gamma_vs),
 	.HDMI_WIDTH         (HDMI_WIDTH),
 	.HDMI_HEIGHT        (HDMI_HEIGHT),
@@ -1111,7 +1262,7 @@ video_freak video_freak
 );
 
 assign CLK_VIDEO     = clk_sys;
-assign CE_PIXEL      = core_ce_pixel;
+assign CE_PIXEL      = core_ce_pixel_gated;
 assign VIDEO_ARX     = arx;
 assign VIDEO_ARY     = ary;
 assign VGA_R         = mt32_lcd ? {{2{mt32_lcd_pix}}, gamma_r[7:2]} : gamma_r;
@@ -1164,7 +1315,7 @@ assign FB_FORCE_BLANK = fb_off;
 assign FB_PAL_CLK    = clk_sys;
 assign FB_PAL_ADDR   = vga_pal_a;
 assign FB_PAL_DOUT   = {vga_pal_d[17:12], vga_pal_d[17:16], vga_pal_d[11:6], vga_pal_d[11:10], vga_pal_d[5:0], vga_pal_d[5:4]};
-assign FB_PAL_WR     = vga_pal_we;
+assign FB_PAL_WR     = vga_pal_we & clk_cpu_ce;
 `endif
 `else
 assign video_f60 = ~status[4];
@@ -1215,7 +1366,7 @@ mt32pi mt32pi_inst
 (
 	.CLK_AUDIO       (CLK_AUDIO),
 	.CLK_VIDEO       (clk_sys),
-	.CE_PIXEL        (core_ce_pixel),
+	.CE_PIXEL        (core_ce_pixel_gated),
 	.VGA_VS          (gamma_vs),
 	.VGA_DE          (gamma_de),
 	.USER_IN         (USER_IN),

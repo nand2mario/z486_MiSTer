@@ -39,7 +39,14 @@ module sysmem_lite
 	input          vbuf_read,
 	input  [127:0] vbuf_writedata,
 	input   [15:0] vbuf_byteenable,
-	input          vbuf_write
+	input          vbuf_write,
+
+	input          dbg_clk,
+	output         dbg_reg_wr,
+	output   [5:0] dbg_reg_waddr,
+	output  [31:0] dbg_reg_wdata,
+	output   [5:0] dbg_reg_raddr,
+	input   [31:0] dbg_reg_rdata
 );
 
 assign reset_out = ~init_reset_n | ~hps_h2f_reset_n | reset_core_req;
@@ -185,6 +192,32 @@ f2sdram_safe_terminator #(128, 8) f2sdram_safe_terminator_vbuf
 ////////////////////////////////////////////////////////
 ////             HPS <> FPGA interfaces             ////
 ////////////////////////////////////////////////////////
+wire [11:0] h2f_lw_awid;
+wire [20:0] h2f_lw_awaddr;
+wire  [3:0] h2f_lw_awlen;
+wire        h2f_lw_awvalid;
+wire        h2f_lw_awready;
+wire [31:0] h2f_lw_wdata;
+wire  [3:0] h2f_lw_wstrb;
+wire        h2f_lw_wlast;
+wire        h2f_lw_wvalid;
+wire        h2f_lw_wready;
+wire [11:0] h2f_lw_bid;
+wire  [1:0] h2f_lw_bresp;
+wire        h2f_lw_bvalid;
+wire        h2f_lw_bready;
+wire [11:0] h2f_lw_arid;
+wire [20:0] h2f_lw_araddr;
+wire  [3:0] h2f_lw_arlen;
+wire        h2f_lw_arvalid;
+wire        h2f_lw_arready;
+wire [11:0] h2f_lw_rid;
+wire [31:0] h2f_lw_rdata;
+wire  [1:0] h2f_lw_rresp;
+wire        h2f_lw_rlast;
+wire        h2f_lw_rvalid;
+wire        h2f_lw_rready;
+
 sysmem_HPS_fpga_interfaces fpga_interfaces (
 	.f2h_cold_rst_req_n       (~reset_hps_cold_req),
 	.f2h_warm_rst_req_n       (~reset_hps_warm_req),
@@ -219,7 +252,85 @@ sysmem_HPS_fpga_interfaces fpga_interfaces (
 	.f2h_sdram2_READ          (f2h_ram2_read),
 	.f2h_sdram2_WRITEDATA     (f2h_ram2_writedata),
 	.f2h_sdram2_BYTEENABLE    (f2h_ram2_byteenable),
-	.f2h_sdram2_WRITE         (f2h_ram2_write)
+	.f2h_sdram2_WRITE         (f2h_ram2_write),
+	.h2f_lw_clk               (dbg_clk),
+	.h2f_lw_awid              (h2f_lw_awid),
+	.h2f_lw_awaddr            (h2f_lw_awaddr),
+	.h2f_lw_awlen             (h2f_lw_awlen),
+	.h2f_lw_awvalid           (h2f_lw_awvalid),
+	.h2f_lw_awready           (h2f_lw_awready),
+	.h2f_lw_wdata             (h2f_lw_wdata),
+	.h2f_lw_wstrb             (h2f_lw_wstrb),
+	.h2f_lw_wlast             (h2f_lw_wlast),
+	.h2f_lw_wvalid            (h2f_lw_wvalid),
+	.h2f_lw_wready            (h2f_lw_wready),
+	.h2f_lw_bid               (h2f_lw_bid),
+	.h2f_lw_bresp             (h2f_lw_bresp),
+	.h2f_lw_bvalid            (h2f_lw_bvalid),
+	.h2f_lw_bready            (h2f_lw_bready),
+	.h2f_lw_arid              (h2f_lw_arid),
+	.h2f_lw_araddr            (h2f_lw_araddr),
+	.h2f_lw_arlen             (h2f_lw_arlen),
+	.h2f_lw_arvalid           (h2f_lw_arvalid),
+	.h2f_lw_arready           (h2f_lw_arready),
+	.h2f_lw_rid               (h2f_lw_rid),
+	.h2f_lw_rdata             (h2f_lw_rdata),
+	.h2f_lw_rresp             (h2f_lw_rresp),
+	.h2f_lw_rlast             (h2f_lw_rlast),
+	.h2f_lw_rvalid            (h2f_lw_rvalid),
+	.h2f_lw_rready            (h2f_lw_rready)
+);
+
+// Synchronize only HPS bridge reset (never guest/OSD reset_core_req) so an
+// in-flight ARM MMIO read/write over 0xFF200000 is never aborted on OSD reset.
+(* altera_attribute = {"-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS"} *) reg dbg_rst_n_0 = 1'b0;
+(* altera_attribute = {"-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS"} *) reg dbg_rst_n_1 = 1'b0;
+always @(posedge dbg_clk) begin
+	dbg_rst_n_0 <= hps_h2f_reset_n;
+	dbg_rst_n_1 <= dbg_rst_n_0;
+end
+
+`ifdef Z486_DISABLE_HW_DEBUG
+localparam SYSMEM_HW_DEBUG_EN = 1'b0;
+`else
+localparam SYSMEM_HW_DEBUG_EN = 1'b1;
+`endif
+
+z486_axi3_lw_bridge #(
+	.ENABLE_HW_DEBUG(SYSMEM_HW_DEBUG_EN)
+) u_h2f_lw_bridge (
+	.clk          (dbg_clk),
+	.rst_n        (dbg_rst_n_1),
+	.s_axi_awid   (h2f_lw_awid),
+	.s_axi_awaddr (h2f_lw_awaddr),
+	.s_axi_awlen  (h2f_lw_awlen),
+	.s_axi_awvalid(h2f_lw_awvalid),
+	.s_axi_awready(h2f_lw_awready),
+	.s_axi_wdata  (h2f_lw_wdata),
+	.s_axi_wstrb  (h2f_lw_wstrb),
+	.s_axi_wlast  (h2f_lw_wlast),
+	.s_axi_wvalid (h2f_lw_wvalid),
+	.s_axi_wready (h2f_lw_wready),
+	.s_axi_bid    (h2f_lw_bid),
+	.s_axi_bresp  (h2f_lw_bresp),
+	.s_axi_bvalid (h2f_lw_bvalid),
+	.s_axi_bready (h2f_lw_bready),
+	.s_axi_arid   (h2f_lw_arid),
+	.s_axi_araddr (h2f_lw_araddr),
+	.s_axi_arlen  (h2f_lw_arlen),
+	.s_axi_arvalid(h2f_lw_arvalid),
+	.s_axi_arready(h2f_lw_arready),
+	.s_axi_rid    (h2f_lw_rid),
+	.s_axi_rdata  (h2f_lw_rdata),
+	.s_axi_rresp  (h2f_lw_rresp),
+	.s_axi_rlast  (h2f_lw_rlast),
+	.s_axi_rvalid (h2f_lw_rvalid),
+	.s_axi_rready (h2f_lw_rready),
+	.reg_wr       (dbg_reg_wr),
+	.reg_waddr    (dbg_reg_waddr),
+	.reg_wdata    (dbg_reg_wdata),
+	.reg_raddr    (dbg_reg_raddr),
+	.reg_rdata    (dbg_reg_rdata)
 );
 
 wire hps_h2f_reset_n;
@@ -293,6 +404,34 @@ module sysmem_HPS_fpga_interfaces
 
 	// f2h_sdram2_clock
 	,input wire [1 - 1 : 0 ] f2h_sdram2_clk
+
+	// h2f_lw_axi_master (0xFF200000 2MB lightweight bridge)
+	,input  wire        h2f_lw_clk
+	,output wire [11:0] h2f_lw_awid
+	,output wire [20:0] h2f_lw_awaddr
+	,output wire  [3:0] h2f_lw_awlen
+	,output wire        h2f_lw_awvalid
+	,input  wire        h2f_lw_awready
+	,output wire [31:0] h2f_lw_wdata
+	,output wire  [3:0] h2f_lw_wstrb
+	,output wire        h2f_lw_wlast
+	,output wire        h2f_lw_wvalid
+	,input  wire        h2f_lw_wready
+	,input  wire [11:0] h2f_lw_bid
+	,input  wire  [1:0] h2f_lw_bresp
+	,input  wire        h2f_lw_bvalid
+	,output wire        h2f_lw_bready
+	,output wire [11:0] h2f_lw_arid
+	,output wire [20:0] h2f_lw_araddr
+	,output wire  [3:0] h2f_lw_arlen
+	,output wire        h2f_lw_arvalid
+	,input  wire        h2f_lw_arready
+	,input  wire [11:0] h2f_lw_rid
+	,input  wire [31:0] h2f_lw_rdata
+	,input  wire  [1:0] h2f_lw_rresp
+	,input  wire        h2f_lw_rlast
+	,input  wire        h2f_lw_rvalid
+	,output wire        h2f_lw_rready
 );
 
 
@@ -400,6 +539,63 @@ cyclonev_hps_interface_hps2fpga hps2fpga(
     2'b11 // 1:0
   })
 );
+
+`ifdef ALTERA_RESERVED_QIS
+cyclonev_hps_interface_hps2fpga_light_weight hps2fpga_light_weight(
+	.clk     (h2f_lw_clk),
+	.awid    (h2f_lw_awid),
+	.awaddr  (h2f_lw_awaddr),
+	.awlen   (h2f_lw_awlen),
+	.awsize  (),
+	.awburst (),
+	.awlock  (),
+	.awcache (),
+	.awprot  (),
+	.awvalid (h2f_lw_awvalid),
+	.awready (h2f_lw_awready),
+	.wid     (),
+	.wdata   (h2f_lw_wdata),
+	.wstrb   (h2f_lw_wstrb),
+	.wlast   (h2f_lw_wlast),
+	.wvalid  (h2f_lw_wvalid),
+	.wready  (h2f_lw_wready),
+	.bid     (h2f_lw_bid),
+	.bresp   (h2f_lw_bresp),
+	.bvalid  (h2f_lw_bvalid),
+	.bready  (h2f_lw_bready),
+	.arid    (h2f_lw_arid),
+	.araddr  (h2f_lw_araddr),
+	.arlen   (h2f_lw_arlen),
+	.arsize  (),
+	.arburst (),
+	.arlock  (),
+	.arcache (),
+	.arprot  (),
+	.arvalid (h2f_lw_arvalid),
+	.arready (h2f_lw_arready),
+	.rid     (h2f_lw_rid),
+	.rdata   (h2f_lw_rdata),
+	.rresp   (h2f_lw_rresp),
+	.rlast   (h2f_lw_rlast),
+	.rvalid  (h2f_lw_rvalid),
+	.rready  (h2f_lw_rready)
+);
+`else
+assign h2f_lw_awid    = 12'd0;
+assign h2f_lw_awaddr  = 21'd0;
+assign h2f_lw_awlen   = 4'd0;
+assign h2f_lw_awvalid = 1'b0;
+assign h2f_lw_wdata   = 32'd0;
+assign h2f_lw_wstrb   = 4'd0;
+assign h2f_lw_wlast   = 1'b0;
+assign h2f_lw_wvalid  = 1'b0;
+assign h2f_lw_bready  = 1'b0;
+assign h2f_lw_arid    = 12'd0;
+assign h2f_lw_araddr  = 21'd0;
+assign h2f_lw_arlen   = 4'd0;
+assign h2f_lw_arvalid = 1'b0;
+assign h2f_lw_rready  = 1'b0;
+`endif
 
 
 cyclonev_hps_interface_fpga2sdram f2sdram(

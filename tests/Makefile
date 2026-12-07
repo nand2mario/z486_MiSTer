@@ -9,6 +9,17 @@ test-misterfs: $(OBJ_DIR)/Vtb_misterfs_mailbox
 
 test: test-misterfs
 
+.PHONY: test-hw-debug
+test-hw-debug: $(OBJ_DIR)/Vtb_hw_debug
+	./$(OBJ_DIR)/Vtb_hw_debug
+	$(MAKE) -C ../tools/z486-dbg test
+
+test: test-hw-debug
+
+$(OBJ_DIR)/Vtb_hw_debug: tb_hw_debug.sv ../src/z486_hw_debug.sv ../src/common/z486_cpu_clock_gate.v | $(OBJ_DIR)
+	$(VERILATOR) --binary --timing -Wall -Wno-fatal --Mdir $(OBJ_DIR)/hw_debug \
+		--top-module tb_hw_debug $^ -o ../Vtb_hw_debug
+
 $(OBJ_DIR)/Vtb_misterfs_mailbox: tb_main_memory_svga.sv ../src/memory/main_memory.sv | $(OBJ_DIR)
 	$(VERILATOR) --binary --timing -Wno-fatal --Mdir $(OBJ_DIR)/misterfs_mailbox \
 		--top-module tb_main_memory_svga -GENABLE_SHARED_MAILBOX=1 $^ -o ../Vtb_misterfs_mailbox

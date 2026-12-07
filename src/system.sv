@@ -215,6 +215,22 @@ module system (
     output     [31:0] cpu_eip,
     output     [31:0] cpu_cs_base,
 
+    // Read-only hardware debugger tap (zero cost when ENABLE_HW_DEBUG=0)
+    input       [4:0] hw_dbg_sel,
+    output     [31:0] hw_dbg_data,
+    output            hw_dbg_issue_valid,
+    output     [31:0] hw_dbg_issue_eip,
+    output     [15:0] hw_dbg_issue_cs,
+    output     [11:0] hw_dbg_uip,
+    output            hw_dbg_event_valid,
+    output      [7:0] hw_dbg_event_vector,
+    output            hw_dbg_exc_valid,
+    output      [7:0] hw_dbg_exc_vector,
+    output            hw_dbg_halted,
+    output            hw_dbg_triple_fault,
+    output            hw_dbg_fetch_valid,
+    output     [31:0] hw_dbg_fetch_eip,
+
     // Optional SST-1 host aperture. On KV260 this connects directly to zSST;
     // DE10-Nano explicitly disables ENABLE_VOODOO and prunes this path.
     output            zsst_host_req_valid,
@@ -244,6 +260,7 @@ parameter ENABLE_SHARED_MAILBOX = 1'b0; // MiSTer enables its live HPS DDR mailb
 parameter VGA_USE_URAM = 1'b0;
 parameter VGA_ONDEMAND_SCANOUT = 1'b0;
 parameter ENABLE_VOODOO = 1'b0;
+parameter bit ENABLE_HW_DEBUG = 1'b0;
 localparam [6:0] CPU_CLOCK_MHZ = SYS_FREQ / 1_000_000;
 
 assign cpu_pe      = debug_cpu_pe;
@@ -299,24 +316,6 @@ reg         vga_bios_sig_bad;
 reg         first_instruction_executed;
 reg [15:0]  vga_bios_first_word;
 reg         vga_bios_sig_checked;
-reg  [31:0] watchdog_eip_last;
-reg  [15:0] watchdog_cs_last;
-reg  [31:0] watchdog_cpu_stall_count;
-reg  [31:0] watchdog_mm_stall_count;
-reg  [31:0] watchdog_bus_stall_count;
-reg  [31:0] watchdog_x87_stall_count;
-reg         watchdog_cpu_reported;
-reg         watchdog_mm_reported;
-reg         watchdog_bus_reported;
-reg         watchdog_x87_reported;
-reg         watchdog_uart_active;
-reg   [1:0] watchdog_uart_msg;
-reg   [5:0] watchdog_uart_index;
-reg   [7:0] watchdog_uart_byte;
-reg         watchdog_uart_we;
-reg  [15:0] watchdog_cs_snapshot;
-reg  [31:0] watchdog_eip_snapshot;
-reg  [31:0] watchdog_x87_snapshot;
 
 // Debug signals from CPU
 wire [31:0] debug_cpu_eip;
@@ -324,7 +323,6 @@ wire [15:0] debug_cpu_cs;
 wire [31:0] debug_cpu_cs_base;
 wire        debug_cpu_pe;
 wire        debug_cpu_vm;
-wire [31:0] debug_x87_state;
 
 localparam BOOT_IDLE       = 0;
 localparam BOOT_DDR_REQ    = 1;
@@ -499,6 +497,7 @@ wire  [1:0] video_write_mode;
 wire [31:0] dma_snoop_addr;
 wire        dma_snoop_valid;
 wire        cpu_triple_fault_reset;
+wire [31:0] cpu_hw_dbg_data;
 
 z486 #(
     .PROTECT_UMA_ROM(1),
@@ -509,7 +508,8 @@ z486 #(
     .ENABLE_X87(ENABLE_X87),
     .ENABLE_DEVICE_MMIO(ENABLE_VOODOO),
     .DEVICE_MMIO_MASK(32'hff00_0000),
-    .CLOCK_RATE_MHZ(CPU_CLOCK_MHZ)
+    .CLOCK_RATE_MHZ(CPU_CLOCK_MHZ),
+    .ENABLE_HW_DEBUG(ENABLE_HW_DEBUG)
 ) z486_cpu (
     .clk               (clk_sys),
     .reset_n           (cpu_reset_n),
@@ -546,20 +546,20 @@ z486 #(
     .dbg_CS_base       (debug_cpu_cs_base),
     .dbg_pe            (debug_cpu_pe),
     .dbg_vm            (debug_cpu_vm),
-    .dbg_x87_state     (debug_x87_state),
-    .hw_dbg_sel        (5'd0),
-    .hw_dbg_data       (),
-    .hw_dbg_issue_valid(),
-    .hw_dbg_issue_eip  (),
-    .hw_dbg_issue_cs   (),
-    .hw_dbg_uip        (),
-    .hw_dbg_event_valid(),
-    .hw_dbg_event_vector(),
-    .hw_dbg_exc_valid  (),
-    .hw_dbg_exc_vector (),
-    .hw_dbg_halted     (),
-    .hw_dbg_fetch_valid(),
-    .hw_dbg_fetch_eip  (),
+    .dbg_x87_state     (),
+    .hw_dbg_sel        (hw_dbg_sel),
+    .hw_dbg_data       (cpu_hw_dbg_data),
+    .hw_dbg_issue_valid(hw_dbg_issue_valid),
+    .hw_dbg_issue_eip  (hw_dbg_issue_eip),
+    .hw_dbg_issue_cs   (hw_dbg_issue_cs),
+    .hw_dbg_uip        (hw_dbg_uip),
+    .hw_dbg_event_valid(hw_dbg_event_valid),
+    .hw_dbg_event_vector(hw_dbg_event_vector),
+    .hw_dbg_exc_valid  (hw_dbg_exc_valid),
+    .hw_dbg_exc_vector (hw_dbg_exc_vector),
+    .hw_dbg_halted     (hw_dbg_halted),
+    .hw_dbg_fetch_valid(hw_dbg_fetch_valid),
+    .hw_dbg_fetch_eip  (hw_dbg_fetch_eip),
     .triple_fault_reset(cpu_triple_fault_reset)
 );
 
@@ -1468,178 +1468,6 @@ assign debug_vga_bios_sig_bad = vga_bios_sig_bad;
 assign debug_vga_bios_sig_checked = vga_bios_sig_checked;
 assign debug_first_instruction = first_instruction_executed;
 
-function [7:0] watchdog_hex(input [3:0] nibble);
-begin
-    watchdog_hex = (nibble < 4'd10) ? ("0" + nibble) : ("A" + nibble - 4'd10);
-end
-endfunction
-
-function [7:0] watchdog_msg_char(input [1:0] msg, input [5:0] index);
-begin
-    // R=0 CPU, R=1 memory manager, R=2 external bus, R=3 x87.
-    case (index)
-        6'd0: watchdog_msg_char = "Z";
-        6'd1: watchdog_msg_char = "3";
-        6'd2: watchdog_msg_char = "8";
-        6'd3: watchdog_msg_char = "6";
-        6'd4: watchdog_msg_char = " ";
-        6'd5: watchdog_msg_char = "S";
-        6'd6: watchdog_msg_char = "T";
-        6'd7: watchdog_msg_char = "A";
-        6'd8: watchdog_msg_char = "L";
-        6'd9: watchdog_msg_char = "L";
-        6'd10: watchdog_msg_char = " ";
-        6'd11: watchdog_msg_char = "R";
-        6'd12: watchdog_msg_char = "=";
-        6'd13: watchdog_msg_char = watchdog_hex({2'b00, msg});
-        6'd14: watchdog_msg_char = " ";
-        6'd15: watchdog_msg_char = "C";
-        6'd16: watchdog_msg_char = "=";
-        6'd17: watchdog_msg_char = watchdog_hex(watchdog_cs_snapshot[15:12]);
-        6'd18: watchdog_msg_char = watchdog_hex(watchdog_cs_snapshot[11:8]);
-        6'd19: watchdog_msg_char = watchdog_hex(watchdog_cs_snapshot[7:4]);
-        6'd20: watchdog_msg_char = watchdog_hex(watchdog_cs_snapshot[3:0]);
-        6'd21: watchdog_msg_char = " ";
-        6'd22: watchdog_msg_char = "E";
-        6'd23: watchdog_msg_char = "=";
-        6'd24: watchdog_msg_char = watchdog_hex(watchdog_eip_snapshot[31:28]);
-        6'd25: watchdog_msg_char = watchdog_hex(watchdog_eip_snapshot[27:24]);
-        6'd26: watchdog_msg_char = watchdog_hex(watchdog_eip_snapshot[23:20]);
-        6'd27: watchdog_msg_char = watchdog_hex(watchdog_eip_snapshot[19:16]);
-        6'd28: watchdog_msg_char = watchdog_hex(watchdog_eip_snapshot[15:12]);
-        6'd29: watchdog_msg_char = watchdog_hex(watchdog_eip_snapshot[11:8]);
-        6'd30: watchdog_msg_char = watchdog_hex(watchdog_eip_snapshot[7:4]);
-        6'd31: watchdog_msg_char = watchdog_hex(watchdog_eip_snapshot[3:0]);
-        6'd32: watchdog_msg_char = " ";
-        6'd33: watchdog_msg_char = "X";
-        6'd34: watchdog_msg_char = "=";
-        6'd35: watchdog_msg_char = watchdog_hex(watchdog_x87_snapshot[31:28]);
-        6'd36: watchdog_msg_char = watchdog_hex(watchdog_x87_snapshot[27:24]);
-        6'd37: watchdog_msg_char = watchdog_hex(watchdog_x87_snapshot[23:20]);
-        6'd38: watchdog_msg_char = watchdog_hex(watchdog_x87_snapshot[19:16]);
-        6'd39: watchdog_msg_char = watchdog_hex(watchdog_x87_snapshot[15:12]);
-        6'd40: watchdog_msg_char = watchdog_hex(watchdog_x87_snapshot[11:8]);
-        6'd41: watchdog_msg_char = watchdog_hex(watchdog_x87_snapshot[7:4]);
-        6'd42: watchdog_msg_char = watchdog_hex(watchdog_x87_snapshot[3:0]);
-        6'd43: watchdog_msg_char = 8'h0D;
-        6'd44: watchdog_msg_char = 8'h0A;
-        default: watchdog_msg_char = 8'h00;
-    endcase
-end
-endfunction
-
-localparam integer WATCHDOG_STALL_CYCLES = SYS_FREQ / 2;
-
-always @(posedge clk_sys) begin
-    watchdog_uart_we <= 1'b0;
-
-    if (reset) begin
-        watchdog_eip_last <= 32'd0;
-        watchdog_cs_last <= 16'd0;
-        watchdog_cpu_stall_count <= 32'd0;
-        watchdog_mm_stall_count <= 32'd0;
-        watchdog_bus_stall_count <= 32'd0;
-        watchdog_x87_stall_count <= 32'd0;
-        watchdog_cpu_reported <= 1'b0;
-        watchdog_mm_reported <= 1'b0;
-        watchdog_bus_reported <= 1'b0;
-        watchdog_x87_reported <= 1'b0;
-        watchdog_uart_active <= 1'b0;
-        watchdog_uart_msg <= 2'd0;
-        watchdog_uart_index <= 6'd0;
-        watchdog_uart_byte <= 8'd0;
-        watchdog_cs_snapshot <= 16'd0;
-        watchdog_eip_snapshot <= 32'd0;
-        watchdog_x87_snapshot <= 32'd0;
-    end else begin
-        if (boot_done && cpu_reset_n) begin
-            if (debug_cpu_eip != watchdog_eip_last || debug_cpu_cs != watchdog_cs_last) begin
-                watchdog_eip_last <= debug_cpu_eip;
-                watchdog_cs_last <= debug_cpu_cs;
-                watchdog_cpu_stall_count <= 32'd0;
-                watchdog_cpu_reported <= 1'b0;
-            end else if (watchdog_cpu_stall_count != WATCHDOG_STALL_CYCLES) begin
-                watchdog_cpu_stall_count <= watchdog_cpu_stall_count + 32'd1;
-            end
-
-            if (mm_valid && !mm_ready) begin
-                if (watchdog_mm_stall_count != WATCHDOG_STALL_CYCLES)
-                    watchdog_mm_stall_count <= watchdog_mm_stall_count + 32'd1;
-            end else begin
-                watchdog_mm_stall_count <= 32'd0;
-                watchdog_mm_reported <= 1'b0;
-            end
-
-            if (cpu_mem_valid && !mem_bus_ready) begin
-                if (watchdog_bus_stall_count != WATCHDOG_STALL_CYCLES)
-                    watchdog_bus_stall_count <= watchdog_bus_stall_count + 32'd1;
-            end else begin
-                watchdog_bus_stall_count <= 32'd0;
-                watchdog_bus_reported <= 1'b0;
-            end
-
-            if (!debug_x87_state[31]) begin
-                if (watchdog_x87_stall_count != WATCHDOG_STALL_CYCLES)
-                    watchdog_x87_stall_count <= watchdog_x87_stall_count + 32'd1;
-            end else begin
-                watchdog_x87_stall_count <= 32'd0;
-                watchdog_x87_reported <= 1'b0;
-            end
-
-            if (!watchdog_uart_active && watchdog_x87_stall_count == WATCHDOG_STALL_CYCLES && !watchdog_x87_reported) begin
-                watchdog_uart_active <= 1'b1;
-                watchdog_uart_msg <= 2'd3;
-                watchdog_uart_index <= 6'd0;
-                watchdog_x87_reported <= 1'b1;
-                watchdog_cs_snapshot <= debug_cpu_cs;
-                watchdog_eip_snapshot <= debug_cpu_eip;
-                watchdog_x87_snapshot <= debug_x87_state;
-            end else if (!watchdog_uart_active && watchdog_mm_stall_count == WATCHDOG_STALL_CYCLES && !watchdog_mm_reported) begin
-                watchdog_uart_active <= 1'b1;
-                watchdog_uart_msg <= 2'd1;
-                watchdog_uart_index <= 6'd0;
-                watchdog_mm_reported <= 1'b1;
-                watchdog_cs_snapshot <= debug_cpu_cs;
-                watchdog_eip_snapshot <= debug_cpu_eip;
-                watchdog_x87_snapshot <= debug_x87_state;
-            end else if (!watchdog_uart_active && watchdog_bus_stall_count == WATCHDOG_STALL_CYCLES && !watchdog_bus_reported) begin
-                watchdog_uart_active <= 1'b1;
-                watchdog_uart_msg <= 2'd2;
-                watchdog_uart_index <= 6'd0;
-                watchdog_bus_reported <= 1'b1;
-                watchdog_cs_snapshot <= debug_cpu_cs;
-                watchdog_eip_snapshot <= debug_cpu_eip;
-                watchdog_x87_snapshot <= debug_x87_state;
-            end else if (!watchdog_uart_active && watchdog_cpu_stall_count == WATCHDOG_STALL_CYCLES && !watchdog_cpu_reported) begin
-                watchdog_uart_active <= 1'b1;
-                watchdog_uart_msg <= 2'd0;
-                watchdog_uart_index <= 6'd0;
-                watchdog_cpu_reported <= 1'b1;
-                watchdog_cs_snapshot <= debug_cpu_cs;
-                watchdog_eip_snapshot <= debug_cpu_eip;
-                watchdog_x87_snapshot <= debug_x87_state;
-            end
-        end else begin
-            watchdog_eip_last <= debug_cpu_eip;
-            watchdog_cs_last <= debug_cpu_cs;
-            watchdog_cpu_stall_count <= 32'd0;
-            watchdog_mm_stall_count <= 32'd0;
-            watchdog_bus_stall_count <= 32'd0;
-            watchdog_x87_stall_count <= 32'd0;
-        end
-
-        if (watchdog_uart_active) begin
-            watchdog_uart_byte <= watchdog_msg_char(watchdog_uart_msg, watchdog_uart_index);
-            if (watchdog_msg_char(watchdog_uart_msg, watchdog_uart_index) == 8'h00) begin
-                watchdog_uart_active <= 1'b0;
-            end else begin
-                watchdog_uart_we <= 1'b1;
-                watchdog_uart_index <= watchdog_uart_index + 5'd1;
-            end
-        end
-    end
-end
-
 // Detect first instruction execution at reset vector f000:fff0
 // exe_eip points to next instruction, so when exe_eip >= 0xFFF1, we're executing at 0xFFF0
 always @(posedge clk_sys) begin
@@ -1908,7 +1736,16 @@ defparam mpu_uart_tx_i.uart_freq = 31250;
 
 // Export debug byte for UART bridge to wrap as type 0x07
 wire bios_dbg_write = iobus_write && debug_port_cs;
-assign dbg_uart_byte = bios_dbg_write ? iobus_writedata_byte : watchdog_uart_byte;
-assign dbg_uart_we   = bios_dbg_write | watchdog_uart_we;
+assign dbg_uart_byte = iobus_writedata_byte;
+assign dbg_uart_we   = bios_dbg_write;
+
+assign hw_dbg_triple_fault = ENABLE_HW_DEBUG ? cpu_triple_fault_reset : 1'b0;
+assign hw_dbg_data = !ENABLE_HW_DEBUG ? 32'd0 :
+    (hw_dbg_sel == 5'h1A) ? {debug_post_code, boot_state,
+                             boot_done, cpu_reset_n, bios_loaded, first_instruction_executed,
+                             fdd_request, ide0_request, ide1_request,
+                             ide0_wait, ide1_wait, dma_held_valid, dma_held_wr,
+                             mm_valid, mm_ready, ddram_busy, ext_mem_busy}
+                          : cpu_hw_dbg_data;
 
 endmodule
