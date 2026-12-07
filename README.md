@@ -12,18 +12,6 @@ DOOM timedemo at **38.5 FPS**, 3DBench at **73.7 FPS**, PC Player Benchmark at
 The core uses MiSTer SDRAM for system memory and supports 16, 32, 64, or 128 MB
 configurations. Video hardware provides VGA and ET4000-compatible SVGA modes.
 
-## Branches
-
-* **`main` (unified micro-op core, current):** Uses the `main` branch of
-  [z486](https://github.com/nand2mario/z486), where all instructions execute
-  through a unified 80-bit clean-room micro-op pipeline with a 512-entry BTB,
-  4-entry RSB, 2-line loop cache, single-cycle 32-bit shifts/rotates, fused
-  memory/RMW/stack ops, and direct x87 dispatch. Also includes the always-on
-  clock-gated hardware debugger (`z486-dbg`).
-* **`1.x` (legacy 386-ROM core, frozen):** Preserves the earlier `20261025`
-  MiSTer release built around the original Intel 80386 microcode ROM paired
-  with hardwired common-instruction fast paths.
-
 ## Trying It
 
 z486_MiSTer requires an SDRAM module. The SDRAM XS-D v2.5 module has been
