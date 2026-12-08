@@ -870,7 +870,9 @@ wire [7:0] iobus_readdata8 =
 // ============================================================================
 // IO Bus Adapter (z486 IO cycles to byte-sequential peripheral bus)
 // ============================================================================
-iobus_adapter iobus_adapter (
+iobus_adapter #(
+    .CLOCK_RATE_HZ(SYS_FREQ)
+) iobus_adapter (
     .clk               (clk_sys),
     .reset_n           (~rst[0]),
     // z486 bus

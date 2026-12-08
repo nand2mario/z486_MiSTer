@@ -72,7 +72,11 @@ module opl3
         .reset
     );
 
-    host_if host_if (
+    // ISA port accesses are paced by the SoC IO adapter. Test real timer
+    // behaviour without the legacy read-count-based forced overflow.
+    host_if #(
+        .ENABLE_SW_DETECTION(1'b0)
+    ) host_if (
         .*
     );
 
