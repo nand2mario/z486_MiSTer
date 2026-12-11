@@ -245,7 +245,7 @@ initial begin
         logic [7:0] want;
         inb(5'h10, v);
         case (i) 0: want = 8'h02; 1: want = 8'h4E; 2: want = 8'h45; 3: want = 8'h32;
-                 4: want = 8'h4B; 5: want = 8'h01; 7: want = 8'h57; default: want = 8'h00; endcase
+                 4: want = 8'h4B; 5: want = 8'h01; 14, 15: want = 8'h57; default: want = 8'h00; endcase
         check($sformatf("PROM[%0d]", i), v, want);
     end
     inb(5'h07, v); check("RDC after PROM", v[6], 1);
@@ -258,6 +258,19 @@ initial begin
         check($sformatf("PROM word %0d", i), {hi, lo}, {2{(i == 0) ? 8'h02 : (i == 1) ? 8'h4E : (i == 2) ? 8'h45 : (i == 3) ? 8'h32 : (i == 4) ? 8'h4B : 8'h01}});
     end
     outb(5'h07, 8'hFF);
+    // in byte mode, as the Windows NE2000 driver's slot test reads it: 32 bytes,
+    // each PROM byte twice, 'WW' in the second half (bytes 28-31)
+    outb(5'h0E, 8'h48);
+    set_rdma(16'h0000, 16'd32, 8'h0A);
+    for (int i = 0; i < 32; i++) begin
+        logic [7:0] want;
+        inb(5'h10, v);
+        case (i / 2) 0: want = 8'h02; 1: want = 8'h4E; 2: want = 8'h45; 3: want = 8'h32;
+                     4: want = 8'h4B; 5: want = 8'h01; 14, 15: want = 8'h57; default: want = 8'h00; endcase
+        check($sformatf("PROM byte %0d", i), v, want);
+    end
+    outb(5'h07, 8'hFF);
+    outb(5'h0E, 8'h49);
 
     // init as a packet driver does
     outb(5'h00, 8'h21);
