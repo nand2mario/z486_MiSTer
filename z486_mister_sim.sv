@@ -388,6 +388,8 @@ wire [31:0] guest_mem0_addr, guest_mem0_din, guest_mem0_dout;
 wire  [3:0] guest_mem0_be;
 wire  [7:0] guest_mem0_burstcount;
 wire guest_mem0_line_read;
+wire [127:0] guest_mem0_line_dout;
+wire guest_mem0_line_resp_valid;
 wire guest_mem0_resp_valid, guest_mem0_ready, guest_mem0_valid, guest_mem0_write;
 wire [31:0] guest_mem1_addr, guest_mem1_din, guest_mem1_dout;
 wire  [3:0] guest_mem1_be;
@@ -447,7 +449,10 @@ split_sdram_backend #(
 	.mem0_valid(guest_mem0_valid), .mem0_ready(guest_mem0_ready),
 	.mem0_write(guest_mem0_write), .mem0_addr(guest_mem0_addr),
 	.mem0_din(guest_mem0_din), .mem0_dout(guest_mem0_dout),
-	.mem0_resp_valid(guest_mem0_resp_valid), .mem0_be(guest_mem0_be),
+	.mem0_resp_valid(guest_mem0_resp_valid),
+	.mem0_line_dout(guest_mem0_line_dout),
+	.mem0_line_resp_valid(guest_mem0_line_resp_valid),
+	.mem0_be(guest_mem0_be),
 	.mem0_burstcount(guest_mem0_burstcount),
 	.mem0_wrap(guest_mem0_line_read),
 	.mem1_valid(guest_mem1_valid), .mem1_ready(guest_mem1_ready),
@@ -466,7 +471,7 @@ split_sdram_backend #(
 
 system #(
 	.SYS_FREQ(CLOCK_RATE_HZ),
-	.DCACHE_SET_BITS(7),   // DEBUG: reproduce 8KB doom crash
+	.DCACHE_SET_BITS(7),
 `ifdef Z486_WB_SIM
 	.DCACHE_LINE_WRAP(1'b0), // whole aligned lines
 `else
@@ -509,8 +514,8 @@ system #(
 	.ext_mem0_line_resp_valid(wb_line_valid),
 	.ext_mem0_line_read  (wb_line_read),
 `else
-	.ext_mem0_line_dout  (128'd0),
-	.ext_mem0_line_resp_valid(1'b0),
+	.ext_mem0_line_dout  (guest_mem0_line_dout),
+	.ext_mem0_line_resp_valid(guest_mem0_line_resp_valid),
 	.ext_mem0_line_read  (guest_mem0_line_read),
 `endif
 	.ext_mem0_be         (guest_mem0_be),
@@ -647,7 +652,7 @@ system #(
 	.video_g             (video_g_w),
 	.video_b             (video_b_w),
 	.video_f60           (~status[4]),
-	.video_border        (status[54]),
+	.video_border        (status[55]),
 	.video_scanline_req  (1'b0),
 	.video_scanline_ready(),
 	.video_scanline_frame_start(1'b0),
@@ -673,7 +678,7 @@ system #(
 	.sample_sb_r         (sample_sb_r),
 	.sample_opl_l        (sample_opl_l),
 	.sample_opl_r        (sample_opl_r),
-	.sound_fm_mode       (~status[57]),
+	.sound_fm_mode       (~status[60]),
 	.sound_cms_en        (1'b0),
 	.speaker_out         (speaker_out),
 	.sbp                 (sbp),
@@ -1032,7 +1037,7 @@ assign debug_bios_loaded_o = debug_bios_loaded;
 assign debug_first_instruction_o = debug_first_instruction;
 
 // Co-simulation taps (verilator/cosim_host.cpp).
-assign cosim_cpu_reset_n       = system_i.z486_cpu.reset_n;
+assign cosim_cpu_reset_n      = system_i.z486_cpu.reset_n;
 assign cosim_issue             = system_i.z486_cpu.cosim_issue_now;
 assign cosim_issue_eip         = system_i.z486_cpu.cosim_issue_eip_now;
 assign cosim_issue_cs          = system_i.z486_cpu.cosim_issue_cs_now;
@@ -1062,14 +1067,14 @@ assign cosim_dma_wr            = system_i.ext_mem1_valid && system_i.ext_mem1_wr
 assign cosim_dma_addr          = system_i.ext_mem1_addr;
 assign cosim_dma_be            = system_i.ext_mem1_be;
 assign cosim_dma_wdata         = system_i.ext_mem1_din;
-assign cosim_gprs              = {system_i.z486_cpu.gpr[7],
-                                  system_i.z486_cpu.gpr[6],
-                                  system_i.z486_cpu.gpr[5],
-                                  system_i.z486_cpu.gpr[4],
-                                  system_i.z486_cpu.gpr[3],
-                                  system_i.z486_cpu.gpr[2],
-                                  system_i.z486_cpu.gpr[1],
-                                  system_i.z486_cpu.gpr[0]};
+assign cosim_gprs              = {system_i.z486_cpu.EDI,
+                                  system_i.z486_cpu.ESI,
+                                  system_i.z486_cpu.EBP,
+                                  system_i.z486_cpu.ESP,
+                                  system_i.z486_cpu.EBX,
+                                  system_i.z486_cpu.EDX,
+                                  system_i.z486_cpu.ECX,
+                                  system_i.z486_cpu.EAX};
 assign cosim_bus_quiet         = !system_i.z486_cpu.valid &&
                                  system_i.z486_cpu.memory_inst.dcache_stores_drained &&
                                  !system_i.z486_cpu.memory_inst.dcache_read_pending &&
@@ -1111,11 +1116,12 @@ task cosim_load_arch;
 		system_i.z486_cpu.segs[i].flags     = {a[23:20], a[24], a[26:25], a[27], a[28], a[29], a[30], 5'b00000};
 	end
 	system_i.z486_cpu.cpl = c0[0] ? (ef[17] ? 2'd3 : cosim_arch_word(25)[1:0]) : 2'd0;
-	system_i.z486_cpu.prefetch_inst.pf_eip = cosim_arch_word(8);
-	system_i.z486_cpu.prefetch_inst.d1_eip = cosim_arch_word(8);
-	system_i.z486_cpu.prefetch_inst.q_cnt  = 6'd0;
-	system_i.z486_cpu.prefetch_inst.rd_ptr = 5'd0;
-	system_i.z486_cpu.prefetch_inst.wr_ptr = 5'd0;
+	system_i.z486_cpu.prefetch_inst.pf_eip     = cosim_arch_word(8);
+	system_i.z486_cpu.prefetch_inst.d1_eip     = cosim_arch_word(8);
+	system_i.z486_cpu.prefetch_inst.q_cnt      = 6'd0;
+	system_i.z486_cpu.prefetch_inst.q_hist_cnt = 6'd0;
+	system_i.z486_cpu.prefetch_inst.rd_ptr     = {1'b0, 4'(cosim_arch_word(23)[3:0] + cosim_arch_word(8)[3:0])};
+	system_i.z486_cpu.prefetch_inst.wr_ptr     = {1'b0, 4'(cosim_arch_word(23)[3:0] + cosim_arch_word(8)[3:0])};
 endtask
 `endif
 

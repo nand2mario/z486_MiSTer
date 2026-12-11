@@ -93,6 +93,7 @@ static string floppy_path;
 static string floppy_b_path;
 static bool floppy_writable = false;
 static bool boot_from_hdd = false;
+static bool boot_from_cdrom = false;
 static string boot0_path = "boot0.rom";
 static string boot1_path = "boot1.rom";
 static std::array<bool, 256> boot_pages_seen{};
@@ -1146,6 +1147,9 @@ static void configure_cmos(bool hdd0_present, bool floppy0_present, const Floppy
 	cmos[0x35] = 0x00;
 	cmos[0x37] = 0x20;
 	cmos[0x39] = 0x02;
+	if (boot_from_cdrom) {
+		cmos[0x3D] = 0x23; // El Torito boot order: CD-ROM first, HDD second
+	}
 
 	unsigned short sum = 0;
 	for (int i = 0x10; i <= 0x2D; ++i) sum += cmos[i];
@@ -1408,6 +1412,8 @@ int main(int argc, char** argv) {
 			floppy_writable = true;
 		} else if (arg == "--boot-hdd") {
 			boot_from_hdd = true;
+		} else if (arg == "--boot-cdrom") {
+			boot_from_cdrom = true;
 		} else if (arg == "--boot0" && i + 1 < argc) {
 			boot0_path = argv[++i];
 		} else if (arg == "--boot1" && i + 1 < argc) {
@@ -1823,11 +1829,12 @@ int main(int argc, char** argv) {
 	unsigned ram_size_code = (ram_mb == 64) ? 0 :
 	                         (ram_mb == 128) ? 1 :
 	                         (ram_mb == 16) ? 2 : 3;
-	tb.status = (uint64_t{cpu_speed_status} << 8) |
+	tb.status = (uint64_t{boot_from_cdrom ? 3ULL : 0ULL} << 1) |
+	            (uint64_t{cpu_speed_status} << 8) |
 	            (uint64_t{ram_size_code} << 61) |
 	            (uint64_t{variable_vsync} << 4) |
-	            (uint64_t{vga_border} << 54) |
-	            (uint64_t{!opl3_mode} << 57);
+	            (uint64_t{vga_border} << 55) |
+	            (uint64_t{!opl3_mode} << 60);
 	tb.ioctl_download = 0;
 	tb.ioctl_index = 0;
 	tb.ioctl_wr = 0;
@@ -2554,13 +2561,13 @@ int main(int argc, char** argv) {
 		tb.status = (tb.status & ~(uint64_t{3} << 61)) |
 		            (uint64_t{ram_size_code} << 61);
 	if (opl_mode_explicit)
-		tb.status = (tb.status & ~(uint64_t{1} << 57)) |
-		            (uint64_t{!opl3_mode} << 57);
+		tb.status = (tb.status & ~(uint64_t{1} << 60)) |
+		            (uint64_t{!opl3_mode} << 60);
 	if (variable_vsync)
 		tb.status |= uint64_t{1} << 4;
 	if (vga_border_explicit)
-		tb.status = (tb.status & ~(uint64_t{1} << 54)) |
-		            (uint64_t{vga_border} << 54);
+		tb.status = (tb.status & ~(uint64_t{1} << 55)) |
+		            (uint64_t{vga_border} << 55);
 	tb.eval();
 
     if (!shared_directory.empty()) {

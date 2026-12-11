@@ -248,8 +248,8 @@ static uint32_t walk(uint32_t lin, int write, int probe_only) {
     return platform_phys((pte & ~0xFFFu) | (lin & 0xFFF));
 fault:
     if (probe_only) return 0xFFFFFFFFu;
-    /* An instruction fetch fault reports the 16-byte prefetch line on z486. */
-    cr2 = (iss_code_fetch || read_type == 1) ? (lin & ~0xFu) : lin;
+    /* z486 reports the exact faulting linear address (matching x86). */
+    cr2 = lin;
     abrt_error = err_code;
     cpu_state.abrt = ABRT_PF;
     return 0;
@@ -331,6 +331,28 @@ static int enter_probe(int op32) {
     return cpu_state.abrt != 0;
 }
 
+/* Intel486 LOCK legality rules (overrides weak stub in stubs.c). */
+int is_lock_legal(uint32_t fetchdat) {
+    uint8_t op = fetchdat & 0xFF, b1 = (fetchdat >> 8) & 0xFF, b2 = (fetchdat >> 16) & 0xFF;
+    if (op == 0x66 || op == 0x67 || op == 0x26 || op == 0x2E || op == 0x36 || op == 0x3E ||
+        op == 0x64 || op == 0x65)
+        return 1;
+    if (op == 0x0F) {
+        int mem = (b2 >> 6) != 3, reg = (b2 >> 3) & 7;
+        if (!mem) return 0;
+        return b1 == 0xAB || b1 == 0xB3 || b1 == 0xBB || b1 == 0xB0 || b1 == 0xB1 ||
+               b1 == 0xC0 || b1 == 0xC1 || (b1 == 0xBA && reg >= 5);
+    }
+    int mem = (b1 >> 6) != 3, reg = (b1 >> 3) & 7;
+    if (!mem) return 0;
+    if (op < 0x40 && (op & 7) < 2 && (op >> 3) != 7) return 1;  /* ALU m, r except CMP */
+    if (op >= 0x80 && op <= 0x83) return reg != 7;
+    if (op == 0x86 || op == 0x87) return 1;
+    if (op == 0xF6 || op == 0xF7) return reg == 2 || reg == 3;
+    if (op == 0xFE || op == 0xFF) return reg <= 1;
+    return 0;
+}
+
 /* The device byte the reference read last. z486 can read uncached device
  * memory again for one access (a micro-op replayed after a TLB miss walk);
  * such a repeat is skipped. Known z486 inefficiency. */
@@ -353,6 +375,10 @@ static int rd_hook(uint32_t phys, uint8_t *v) {
             fail("device read %08x: z486's next device read is %08x", phys, dev_rd.v[i].addr);
         *v = dev_rd.v[i].val;
         dev_cur++;
+        return 1;
+    }
+    if (phys >= 0x000CE000u && phys < 0x000D0000u) { /* MiSTerFS locked mailbox */
+        *v = 0xFF;
         return 1;
     }
     if (phys >= ram_bytes) {                    /* unmapped */
@@ -542,7 +568,7 @@ static int match_write(uint32_t phys, uint8_t val) {
             ev_t *e = &exp_w.v[end];
             if (e->done || e->addr != phys) continue;
             if (e->val != val) {
-                if (e->silent) {
+                if (e->silent && !(x87_lenient && e->fpu)) {
                     int all_s = 1;
                     size_t g_end = exp_w.head;
                     for (; g_end < exp_w.tail && exp_w.v[g_end].grp == grp; g_end++)
@@ -659,7 +685,7 @@ void cosim_init(uint32_t bytes) {
     iss_xlate = xlate;
     iss_ss_chain = 0;               /* z486 issues the shadowed instruction itself */
     iss_sel_push32 = 1;             /* frames hold zero-extended selectors, as z486 */
-    iss_split_write_first = 1;      /* a split write's first page is stored first, as z486 */
+    iss_split_write_first = 0;      /* z486 validates both pages before storing */
     x86_init_znp_tables();
     init_mod1_tables();
     cpu_isintel = 1;
@@ -682,10 +708,13 @@ void cosim_reset(void) {
     io_cur = dev_cur = 0;
     last_fault = -1;
     udf = 0;
+    cpu_flush_pending = 0;
     memset(&cpu_state, 0, sizeof(cpu_state));
     cr0 = 0x00000010;       /* z486's reset value: ET */
     cr2 = cr3 = cr4 = 0;
     memset(dr, 0, sizeof(dr));
+    dr[6] = 0xFFFF0FF0u;    /* z486 reset value */
+    dr[7] = 0x00000400u;    /* z486 reset value */
     init_seg(&cpu_state.seg_cs, 0xF000, 0xFFFF0000u, 0xFFFF, 0x93, 0x00);
     init_seg(&cpu_state.seg_ds, 0, 0, 0xFFFF, 0x93, 0x00);
     init_seg(&cpu_state.seg_es, 0, 0, 0xFFFF, 0x93, 0x00);
@@ -956,7 +985,7 @@ static int run(long rep_left) {
     if (faulted) {
         int vec = cpu_state.abrt & ABRT_MASK;
         uint32_t fault_cr2 = cr2, fault_err = abrt_error;
-        if (vec == 14 && split_probe_n && (op == 0xA5 || op == 0xAB))
+        if (iss_split_write_first && vec == 14 && split_probe_n && (op == 0xA5 || op == 0xAB))
             split_string_store(op, d.a32, rep_string);
         if (!rep_string) {
             /* Precise: the faulting instruction leaves no trace, except the
@@ -1025,6 +1054,12 @@ static int run(long rep_left) {
             f.ud &= ~F_A;
         }
         udf = (udf & ~(f.wr | (f.wr << 16))) | f.ud;
+    }
+    if (cpu_flush_pending == 1)
+        cpu_flush_pending++;
+    else if (cpu_flush_pending == 2) {
+        cpu_flush_pending = 0;
+        flushmmucache_pc();
     }
     ninsn++;
     int r = commit_writes();
