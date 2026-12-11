@@ -59,66 +59,43 @@ module mem_multi_bank #(
     input wire [DATA_WIDTH-1:0] dia,
     output logic [DATA_WIDTH-1:0] dob
 );
-    localparam PIPELINE_DELAY = 2;
+    localparam ADDR_W     = $clog2(DEPTH);
+    localparam FLAT_DEPTH = NUM_BANKS * (1 << ADDR_W);
 
-    logic [NUM_BANKS-1:0] wea_array;
-    logic [DATA_WIDTH-1:0] dob_array [NUM_BANKS];
-    logic [PIPELINE_DELAY:1] [BANK_WIDTH-1:0] bankb_p;
-
-    pipeline_sr #(
-        .DATA_WIDTH(BANK_WIDTH),
-        .ENDING_CYCLE(PIPELINE_DELAY)
-    ) bankb_sr (
-        .clk,
-        .in(bankb),
-        .out(bankb_p)
-    );
+    wire [$clog2(FLAT_DEPTH)-1:0] flat_addra = {banka, addra};
+    wire [$clog2(FLAT_DEPTH)-1:0] flat_addrb = {bankb, addrb};
 
     generate
-    genvar i;
-    for (i = 0; i < NUM_BANKS; ++i) begin: bankgen
-        always_comb wea_array[i] = wea && banka == i;
-
-        if (OUTPUT_DELAY == 0)
-            mem_simple_dual_port_async_read #(
-                .DATA_WIDTH(DATA_WIDTH),
-                .DEPTH(DEPTH),
-                .DEFAULT_VALUE(DEFAULT_VALUE)
-            ) mem_bank (
-                .clka(clk),
-                .wea(wea_array[i]),
-                .addra,
-                .addrb,
-                .dia,
-                .dob(dob_array[i])
-            );
-        else begin
-            logic reb_mem;
-
-            always_comb reb_mem = reb && bankb == i;
-
-            mem_simple_dual_port #(
-                .DATA_WIDTH(DATA_WIDTH),
-                .DEPTH(DEPTH),
-                .OUTPUT_DELAY(OUTPUT_DELAY),
-                .DEFAULT_VALUE(DEFAULT_VALUE)
-            ) mem_bank (
-                .clka(clk),
-                .clkb(clk),
-                .wea(wea_array[i]),
-                .reb(reb_mem),
-                .addra,
-                .addrb,
-                .dia,
-                .dob(dob_array[i])
-            );
-        end
+    if (OUTPUT_DELAY == 0) begin: gen_async
+        mem_simple_dual_port_async_read #(
+            .DATA_WIDTH(DATA_WIDTH),
+            .DEPTH(FLAT_DEPTH),
+            .DEFAULT_VALUE(DEFAULT_VALUE)
+        ) mem_bank (
+            .clka(clk),
+            .wea(wea),
+            .addra(flat_addra),
+            .addrb(flat_addrb),
+            .dia(dia),
+            .dob(dob)
+        );
+    end else begin: gen_sync
+        mem_simple_dual_port #(
+            .DATA_WIDTH(DATA_WIDTH),
+            .DEPTH(FLAT_DEPTH),
+            .OUTPUT_DELAY(OUTPUT_DELAY),
+            .DEFAULT_VALUE(DEFAULT_VALUE)
+        ) mem_bank (
+            .clka(clk),
+            .clkb(clk),
+            .wea(wea),
+            .reb(reb),
+            .addra(flat_addra),
+            .addrb(flat_addrb),
+            .dia(dia),
+            .dob(dob)
+        );
     end
-
-    if (OUTPUT_DELAY == 0)
-        always_comb dob = dob_array[bankb];
-    else
-        always_comb dob = dob_array[bankb_p[OUTPUT_DELAY]];
     endgenerate
 endmodule
 `default_nettype wire

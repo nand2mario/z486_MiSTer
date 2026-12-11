@@ -216,6 +216,7 @@ module tb_hw_debug;
         .bus_mem0_valid      (bus_mem0_valid),
         .bus_mem0_ready      (bus_mem0_ready),
         .bus_mem0_resp_valid (bus_mem0_resp_valid),
+        .bus_mem0_line_resp_valid(1'b0),
         .core_mem1_valid     (core_mem1_valid),
         .core_mem1_ready     (core_mem1_ready),
         .core_mem1_write     (core_mem1_write),

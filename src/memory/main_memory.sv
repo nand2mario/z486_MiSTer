@@ -54,6 +54,7 @@ module main_memory #(
     input      [1:0]  vga_write_mode,
 
     output reg        vga_wr_done,    // pulses 1 cycle when VGA write completes
+    output            vga_wr_pending, // 1 while posted VGA/SVGA writes are queued or draining
 
     // DDR3 SVGA framebuffer read/write port (used when vga_fb_en; post-boot).
     // ET4000 linear address = bank(vga_wr_seg/rd_seg)*64KB + window offset.
@@ -96,19 +97,42 @@ function automatic ram_address_in_range(input [31:0] address, input [1:0] size);
                          ~|address[31:27];
 endfunction
 
-// SDRAM path: pass through when not VGA region and VGA FSM is idle
+// SDRAM path: pass through when not VGA/LFB/shared region and no VGA read/shared op owns cpu_dout
+wire mem_path_busy = (state == VGA_READ) || (state == FB_READ) || (state == FB_READ_WAIT) ||
+                     (state == UNMAPPED_READ) || (state == SHARED_DROP) ||
+                     ((state == FB_WRITE) && fb_shared);
+
 assign mem_addr       = cpu_addr;
 assign mem_din        = cpu_din;
 assign mem_be         = cpu_be;
 assign mem_burstcount = cpu_burstcount;
 assign mem_line_read  = cpu_line_read;
-assign mem_valid      = cpu_valid && !vga_rgn && !shared_rgn && !vga_busy && ram_address_in_range(cpu_addr, ram_size);
+assign mem_valid      = cpu_valid && !vga_rgn && !lfb_rgn && !shared_rgn && !mem_path_busy && ram_address_in_range(cpu_addr, ram_size);
 assign mem_write      = cpu_write;
 
-// CPU acceptance: either SDRAM accepted or VGA accepted
-assign cpu_ready      = mem_ready | vga_accepted |
+// 8-entry Posted VGA/SVGA Write FIFO (1 read port -> 2 M10Ks, 0 duplicate FFs)
+localparam VF_DEPTH = 8;
+localparam VF_ABITS = 3;
+// Entry [58:0] = {is_lfb(1), addr[21:0](22), be[3:0](4), data[31:0](32)}
+// Use MLAB for true 0-cycle async read on Cyclone V (Quartus AUTO infers a
+// 1-cycle synchronous M10K, returning stale vf_head on back-to-back Mode X pops).
+(* ramstyle = "MLAB, no_rw_check" *) reg [58:0] vf_mem [0:VF_DEPTH-1];
+reg [VF_ABITS-1:0] vf_rd_ptr;
+reg [VF_ABITS-1:0] vf_wr_ptr;
+reg [VF_ABITS:0]   vf_cnt;
+wire vf_empty = (vf_cnt == 0);
+wire vf_full  = (vf_cnt == VF_DEPTH);
+wire [58:0] vf_head = vf_mem[vf_rd_ptr];
+reg fb_wr_hold;  // 1-cycle 64-bit write-combining hold before asserting fb_ddram_we
+
+wire vga_post_req = cpu_valid && cpu_write && (vga_rgn || lfb_rgn) && !shared_rgn &&
+                    !mem_path_busy && !vf_full;
+assign vga_wr_pending = !vf_empty || (state == VGA_WRITE) || ((state == FB_WRITE) && !fb_shared);
+
+// CPU acceptance: SDRAM accepted, VGA read/shared accepted, posted VGA/SVGA write accepted, or unmapped drop
+assign cpu_ready      = mem_ready | vga_accepted | vga_post_req |
                         (cpu_valid && !vga_rgn && !lfb_rgn && !shared_rgn &&
-                         !ram_address_in_range(cpu_addr, ram_size) && state == IDLE);
+                         !ram_address_in_range(cpu_addr, ram_size) && !mem_path_busy && state == IDLE);
 assign cpu_resp_valid = mem_resp_valid | vga_dout_ready;
 assign cpu_dout       = vga_dout_ready ? vga_dout : mem_dout;
 assign cpu_line_dout = mem_line_dout;
@@ -124,8 +148,8 @@ localparam FB_READ_WAIT = 5;   // await read data
 localparam UNMAPPED_READ = 6;
 localparam SHARED_DROP = 7;
 
-// DDR3 framebuffer write: assert WE while in FB_WRITE; accepted when ~busy.
-assign fb_ddram_we       = (state == FB_WRITE);
+// DDR3 framebuffer write: assert WE while in FB_WRITE (after optional 1-cycle 64-bit combine).
+assign fb_ddram_we       = (state == FB_WRITE) && !fb_wr_hold;
 // Avalon-MM requires a master to HOLD read asserted until the slave reports
 // !waitrequest in the SAME cycle. Sampling !busy and pulsing rd one cycle
 // later silently loses the request whenever DDR3 goes busy in between (refresh,
@@ -147,13 +171,48 @@ endfunction
 
 reg   [1:0] vga_mask;
 reg   [1:0] vga_cmp;
-reg   [3:0] vga_be;
+reg   [2:0] vga_be;
 reg   [2:0] vga_bcnt;
-reg   [31:0] vga_data;
+reg   [31:0] vga_data;       // SVGA planar read latches (for Write Mode 1)
+reg   [23:0] vga_wr_rem;     // remaining bytes for multi-byte VGA_WRITE
 reg   [1:0] vga_bank;
 
 // = 0xA0000-0xBFFFF (VGA: exact region depends on VGA_MODE)
 wire vga_rgn = (cpu_addr[31:17] == 'h5) && ((cpu_addr[16:15] & vga_mask) == vga_cmp);
+
+function automatic [28:0] packed_fb_ddram_addr(
+    input        is_lfb_f,
+    input [21:0] addr22_f,
+    input  [5:0] wr_seg_f
+);
+    if (is_lfb_f)
+        packed_fb_ddram_addr = (32'h3F80_0000 | {10'b0, addr22_f}) >> 3;
+    else
+        packed_fb_ddram_addr = (32'h3F80_0000 | {10'b0, wr_seg_f, addr22_f[15:0]}) >> 3;
+endfunction
+
+function automatic [63:0] merge64(
+    input [63:0] old_d,
+    input [63:0] new_d,
+    input  [7:0] new_be
+);
+    integer bi;
+    for (bi = 0; bi < 8; bi = bi + 1)
+        merge64[8*bi +: 8] = new_be[bi] ? new_d[8*bi +: 8] : old_d[8*bi +: 8];
+endfunction
+
+// Single shared posted-write launch mux (avoids 6x task inlining + 2nd FIFO read port)
+wire can_launch_wr = (state == IDLE) ||
+                     ((state == FB_WRITE) && !fb_wr_hold && !fb_ddram_busy && !fb_shared) ||
+                     ((state == VGA_WRITE) && (vga_be == 3'd0));
+wire launch_from_vf = can_launch_wr && !vf_empty;
+wire launch_direct  = can_launch_wr && vf_empty && vga_post_req;
+wire launch_valid   = launch_from_vf || launch_direct;
+wire [58:0] launch_entry = launch_from_vf ? vf_head : {lfb_rgn, cpu_addr[21:0], cpu_be, cpu_din};
+wire        launch_is_lfb = launch_entry[58];
+wire [21:0] launch_addr22 = launch_entry[57:36];
+wire  [3:0] launch_be4    = launch_entry[35:32];
+wire [31:0] launch_data32 = launch_entry[31:0];
 
 always @(posedge clk) begin
     if (reset) begin
@@ -165,50 +224,115 @@ always @(posedge clk) begin
         vga_dout_ready <= 0;
         vga_dout <= 0;
         vga_accepted <= 0;
+        vga_read <= 0;
+        vga_write <= 0;
+        vga_write_dword <= 0;
+        vga_wr_done <= 0;
+        vga_be <= 0;
+        vga_wr_rem <= 0;
         fb_ddram_addr <= 0;
         fb_ddram_din <= 0;
         fb_ddram_be <= 0;
         fb_read_high_dword <= 0;
         fb_linear <= 0;
+        fb_wr_hold <= 0;
+        vf_rd_ptr <= 0;
+        vf_wr_ptr <= 0;
+        vf_cnt <= 0;
     end else begin
+        reg vf_push_now;
+        reg vf_pop_now;
+        vf_push_now = 1'b0;
+        vf_pop_now  = 1'b0;
+
         vga_read <= 0;
         vga_write <= 0;
         vga_write_dword <= 0;
         vga_dout_ready <= 0;
         vga_wr_done <= 0;
         vga_accepted <= 0;
-        case (state)
-            IDLE: begin
-                // set up vga access to point to 1st enabled byte
-                if (!vga_fb_en) begin
-                    vga_address[16:2] <= cpu_addr[16:2];
-                    if (cpu_be[0]) begin
-                        vga_address[1:0] <= 0;
-                        vga_writedata <= cpu_din[7:0];
-                        vga_be <= cpu_be[3:1];      // 3 bytes remaining
-                        vga_bcnt <= 3;
-                        vga_data <= cpu_din[31:8];  // remaining data
-                    end else if (cpu_be[1]) begin
-                        vga_address[1:0] <= 1;
-                        vga_writedata <= cpu_din[15:8];
-                        vga_be <= cpu_be[3:2];    // 2 bytes remaining
-                        vga_bcnt <= 2;
-                        vga_data <= cpu_din[31:16];
-                    end else if (cpu_be[2]) begin
-                        vga_address[1:0] <= 2;
-                        vga_writedata <= cpu_din[23:16];
-                        vga_be <= cpu_be[3:3];
-                        vga_bcnt <= 1;
-                        vga_data <= cpu_din[31:24];
+
+        if (launch_valid) begin
+            reg [28:0] a0;
+            reg  [7:0] b0;
+            reg [63:0] d0;
+            reg  [1:0] blane;
+            reg        hi_dw;
+            if ((state == FB_WRITE) || (state == VGA_WRITE))
+                vga_wr_done <= 1'b1;
+            vf_pop_now = launch_from_vf;
+            fb_shared <= 1'b0;
+            vga_busy  <= 1'b1;
+            if (launch_is_lfb || vga_fb_en) begin
+                state <= FB_WRITE;
+                fb_linear <= launch_is_lfb;
+                if (launch_is_lfb || vga_chain4) begin
+                    a0 = packed_fb_ddram_addr(launch_is_lfb, launch_addr22, vga_wr_seg);
+                    b0 = launch_addr22[2] ? {launch_be4, 4'b0} : {4'b0, launch_be4};
+                    d0 = launch_addr22[2] ? {launch_data32, 32'b0} : {32'b0, launch_data32};
+                    fb_ddram_addr <= a0;
+                    fb_ddram_be   <= b0;
+                    fb_ddram_din  <= d0;
+                    // Hold 1 cycle to combine with next queued packed write if another write is waiting
+                    fb_wr_hold    <= (launch_from_vf && (vf_cnt >= 4'd2)) ||
+                                     (launch_from_vf && vga_post_req);
+                end else begin
+                    blane = launch_be4[0] ? 2'd0 : launch_be4[1] ? 2'd1 : launch_be4[2] ? 2'd2 : 2'd3;
+                    hi_dw = launch_be4[1] | launch_be4[3];
+                    fb_ddram_addr <= (32'h3F80_0000 | {8'b0, vga_wr_seg, launch_addr22[15:2], blane, 2'b00}) >> 3;
+                    fb_ddram_be   <= hi_dw ? {vga_map_mask, 4'b0} : {4'b0, vga_map_mask};
+                    fb_wr_hold    <= 1'b0;
+                    if (vga_write_mode == 2'd1) begin
+                        fb_ddram_din <= hi_dw ? {vga_data, 32'b0} : {32'b0, vga_data};
+                    end else if (launch_be4[0]) begin
+                        fb_ddram_din <= hi_dw ? {{4{launch_data32[7:0]}}, 32'b0} : {32'b0, {4{launch_data32[7:0]}}};
+                    end else if (launch_be4[1]) begin
+                        fb_ddram_din <= hi_dw ? {{4{launch_data32[15:8]}}, 32'b0} : {32'b0, {4{launch_data32[15:8]}}};
+                    end else if (launch_be4[2]) begin
+                        fb_ddram_din <= hi_dw ? {{4{launch_data32[23:16]}}, 32'b0} : {32'b0, {4{launch_data32[23:16]}}};
                     end else begin
-                        vga_address[1:0] <= 3;
-                        vga_writedata <= cpu_din[31:24];
-                        vga_be <= 0;
-                        vga_bcnt <= 0;
-                        vga_data <= 0;
+                        fb_ddram_din <= hi_dw ? {{4{launch_data32[31:24]}}, 32'b0} : {32'b0, {4{launch_data32[31:24]}}};
                     end
                 end
-
+            end else begin
+                state <= VGA_WRITE;
+                fb_linear <= 1'b0;
+                fb_wr_hold <= 1'b0;
+                vga_address[16:2] <= launch_addr22[16:2];
+                if (vga_dword_write_ok && (launch_be4 == 4'hF)) begin
+                    vga_address[1:0]    <= 2'd0;
+                    vga_write_dword     <= 1'b1;
+                    vga_writedata_dword <= launch_data32;
+                    vga_be              <= 3'd0;
+                    vga_wr_rem          <= 24'd0;
+                end else if (launch_be4[0]) begin
+                    vga_address[1:0] <= 2'd0;
+                    vga_writedata    <= launch_data32[7:0];
+                    vga_be           <= launch_be4[3:1];
+                    vga_wr_rem       <= launch_data32[31:8];
+                    vga_write        <= 1'b1;
+                end else if (launch_be4[1]) begin
+                    vga_address[1:0] <= 2'd1;
+                    vga_writedata    <= launch_data32[15:8];
+                    vga_be           <= {1'b0, launch_be4[3:2]};
+                    vga_wr_rem       <= {8'd0, launch_data32[31:16]};
+                    vga_write        <= 1'b1;
+                end else if (launch_be4[2]) begin
+                    vga_address[1:0] <= 2'd2;
+                    vga_writedata    <= launch_data32[23:16];
+                    vga_be           <= {2'b0, launch_be4[3]};
+                    vga_wr_rem       <= {16'd0, launch_data32[31:24]};
+                    vga_write        <= 1'b1;
+                end else begin
+                    vga_address[1:0] <= 2'd3;
+                    vga_writedata    <= launch_data32[31:24];
+                    vga_be           <= 3'd0;
+                    vga_wr_rem       <= 24'd0;
+                    vga_write        <= launch_be4[3];
+                end
+            end
+        end else case (state)
+            IDLE: begin
                 fb_shared <= 0;
                 if (cpu_valid && shared_rgn) begin
                     vga_accepted <= 1;
@@ -243,96 +367,69 @@ always @(posedge clk) begin
                     state <= UNMAPPED_READ;
                 end else if (cpu_valid && (vga_rgn || lfb_rgn) && !cpu_write &&
                              cpu_burstcount > 8'd1) begin
-                    // A burst into the VGA window is an instruction-cache line
-                    // fill (data accesses there are single direct cycles),
-                    // usually a wrong-path prefetch. Complete it with all ones
-                    // like an unmapped read: one VGA_READ beat would leave the
-                    // fill waiting forever, and real VGA reads would load the
-                    // plane latches.
                     vga_accepted <= 1;
                     vga_busy <= 1;
                     vga_bcnt <= cpu_burstcount[2:0];
                     state <= UNMAPPED_READ;
-                end else if (cpu_valid && lfb_rgn) begin
-                    // Linear framebuffer: one dword of the packed DDR3 image.
+                end else if (cpu_valid && lfb_rgn && !cpu_write) begin
                     vga_accepted <= 1;
                     vga_busy <= 1;
                     fb_linear <= 1;
                     fb_ddram_addr <= (32'h3F80_0000 | {10'b0, cpu_addr[21:0]}) >> 3;
-                    if (cpu_write) begin
-                        state <= FB_WRITE;
-                        fb_ddram_be  <= cpu_addr[2] ? {cpu_be, 4'b0}   : {4'b0,  cpu_be};
-                        fb_ddram_din <= cpu_addr[2] ? {cpu_din, 32'b0} : {32'b0, cpu_din};
-                    end else begin
-                        state <= FB_READ;
-                        fb_read_high_dword <= cpu_addr[2];
-                    end
-                end else if (cpu_valid && vga_rgn) begin
+                    state <= FB_READ;
+                    fb_read_high_dword <= cpu_addr[2];
+                end else if (cpu_valid && vga_rgn && !cpu_write) begin
                     vga_accepted <= 1;
                     vga_busy <= 1;
                     fb_linear <= 0;
-                    if (!cpu_write) begin
-                        if (vga_fb_en) begin
-                            // SVGA: read back from the DDR3 framebuffer (banked by vga_rd_seg)
-                            state <= FB_READ;
-                            if (vga_chain4) begin
-                                fb_ddram_addr <= framebuffer_byte_address(vga_rd_seg) >> 3;
-                                fb_read_high_dword <= cpu_addr[2];
-                            end else begin
-                                fb_ddram_addr <= framebuffer_byte_address(vga_rd_seg) >> 3;
-                                fb_read_high_dword <= cpu_be[1] | cpu_be[3];
-                            end
-                        end else begin
-                            state <= VGA_READ;
-                            vga_read <= 1;
-                        end
-                    end else if (vga_fb_en) begin
-                        // SVGA: write into the DDR3 linear framebuffer (banked by vga_wr_seg)
-                        state <= FB_WRITE;
+                    if (vga_fb_en) begin
+                        // SVGA: read back from the DDR3 framebuffer (banked by vga_rd_seg)
+                        state <= FB_READ;
                         if (vga_chain4) begin
-                            fb_ddram_addr <= framebuffer_byte_address(vga_wr_seg) >> 3;
-                            fb_ddram_be   <= cpu_addr[2] ? {cpu_be, 4'b0}   : {4'b0,  cpu_be};
-                            fb_ddram_din  <= cpu_addr[2] ? {cpu_din, 32'b0} : {32'b0, cpu_din};
+                            fb_ddram_addr <= framebuffer_byte_address(vga_rd_seg) >> 3;
+                            fb_read_high_dword <= cpu_addr[2];
                         end else begin
-                            fb_ddram_addr <= framebuffer_byte_address(vga_wr_seg) >> 3;
-                            fb_ddram_be   <= (cpu_be[1] | cpu_be[3]) ?
-                                             {vga_map_mask, 4'b0} : {4'b0, vga_map_mask};
-                            if (vga_write_mode == 2'd1) begin
-                                fb_ddram_din <= (cpu_be[1] | cpu_be[3]) ?
-                                                  {vga_data, 32'b0} : {32'b0, vga_data};
-                            end else if (cpu_be[0]) begin
-                                fb_ddram_din <= (cpu_be[1] | cpu_be[3]) ?
-                                                  {{4{cpu_din[7:0]}}, 32'b0} :
-                                                  {32'b0, {4{cpu_din[7:0]}}};
-                            end else if (cpu_be[1]) begin
-                                fb_ddram_din <= (cpu_be[1] | cpu_be[3]) ?
-                                                  {{4{cpu_din[15:8]}}, 32'b0} :
-                                                  {32'b0, {4{cpu_din[15:8]}}};
-                            end else if (cpu_be[2]) begin
-                                fb_ddram_din <= (cpu_be[1] | cpu_be[3]) ?
-                                                  {{4{cpu_din[23:16]}}, 32'b0} :
-                                                  {32'b0, {4{cpu_din[23:16]}}};
-                            end else begin
-                                fb_ddram_din <= (cpu_be[1] | cpu_be[3]) ?
-                                                  {{4{cpu_din[31:24]}}, 32'b0} :
-                                                  {32'b0, {4{cpu_din[31:24]}}};
-                            end
+                            fb_ddram_addr <= framebuffer_byte_address(vga_rd_seg) >> 3;
+                            fb_read_high_dword <= cpu_be[1] | cpu_be[3];
                         end
-                    end else if (vga_dword_write_ok && (cpu_be == 4'hF)) begin
-                        // All four bytes at once; VGA_WRITE then completes
-                        // with no byte left.
-                        state <= VGA_WRITE;
-                        vga_write_dword <= 1;
-                        vga_writedata_dword <= cpu_din;
-                        vga_be <= 4'd0;
                     end else begin
-                        state <= VGA_WRITE;
-                        vga_write <= 1;
+                        vga_address[16:2] <= cpu_addr[16:2];
+                        vga_dout <= 32'd0;
+                        if (cpu_be[0]) begin
+                            vga_address[1:0] <= 2'd0;
+                            vga_be <= cpu_be[3:1];
+                        end else if (cpu_be[1]) begin
+                            vga_address[1:0] <= 2'd1;
+                            vga_be <= {1'b0, cpu_be[3:2]};
+                        end else if (cpu_be[2]) begin
+                            vga_address[1:0] <= 2'd2;
+                            vga_be <= {2'b0, cpu_be[3]};
+                        end else begin
+                            vga_address[1:0] <= 2'd3;
+                            vga_be <= 3'd0;
+                        end
+                        state <= VGA_READ;
+                        vga_read <= 1;
                     end
                 end
             end
             FB_WRITE:
-                if (!fb_ddram_busy) begin   // DDR3 accepted the write
+                if (fb_wr_hold) begin
+                    fb_wr_hold <= 1'b0;
+                    if (!vf_empty && (vf_head[58] || (vga_fb_en && vga_chain4))) begin
+                        reg [28:0] a1;
+                        reg  [7:0] b1;
+                        reg [63:0] d1;
+                        a1 = packed_fb_ddram_addr(vf_head[58], vf_head[57:36], vga_wr_seg);
+                        if (a1 == fb_ddram_addr) begin
+                            b1 = vf_head[38] ? {vf_head[35:32], 4'b0} : {4'b0, vf_head[35:32]};
+                            d1 = vf_head[38] ? {vf_head[31:0], 32'b0} : {32'b0, vf_head[31:0]};
+                            fb_ddram_be  <= fb_ddram_be | b1;
+                            fb_ddram_din <= merge64(fb_ddram_din, d1, b1);
+                            vf_pop_now = 1'b1;
+                        end
+                    end
+                end else if (!fb_ddram_busy) begin   // DDR3 accepted the write
                     vga_wr_done <= 1;
                     state <= IDLE;
                     vga_busy <= 0;
@@ -394,33 +491,48 @@ always @(posedge clk) begin
             end
             VGA_READ:
                 if (!vga_read) begin
-                    vga_read <= vga_be[0];
-                    vga_be <= vga_be[3:1];
-                    vga_bcnt <= vga_bcnt - 1;
-                    vga_address[1:0] <= vga_address[1:0] + 2'd1;
-                    vga_dout <= {vga_readdata, vga_dout[31:8]};
-                    if (vga_bcnt == 0) begin    // read vga_bcnt times so cpu_dout is shifted correctly
+                    case (vga_address[1:0])
+                        2'd0: vga_dout[7:0]   <= vga_readdata;
+                        2'd1: vga_dout[15:8]  <= vga_readdata;
+                        2'd2: vga_dout[23:16] <= vga_readdata;
+                        2'd3: vga_dout[31:24] <= vga_readdata;
+                    endcase
+                    if (vga_be == 3'd0) begin
                         vga_dout_ready <= 1;
                         state <= IDLE;
                         vga_busy <= 0;
+                    end else begin
+                        vga_address[1:0] <= vga_address[1:0] + 2'd1;
+                        vga_read <= vga_be[0];
+                        vga_be <= {1'b0, vga_be[2:1]};
                     end
                 end
             VGA_WRITE: begin
-                if (!vga_write) begin
-                    vga_write <= vga_be[0];
-                    vga_be <= vga_be[3:1];
+                // Zero-bubble back-to-back byte stepping into synchronous M10K vga_plane_ram!
+                if (vga_be != 3'd0) begin
+                    vga_write        <= vga_be[0];
+                    vga_be           <= {1'b0, vga_be[2:1]};
                     vga_address[1:0] <= vga_address[1:0] + 2'd1;
-                    vga_writedata <= vga_data[7:0];
-                    vga_data <= {8'h00, vga_data[31:8]};
-                    if (!vga_be) begin
-                        state <= IDLE;
-                        vga_busy <= 0;
-                        vga_wr_done <= 1;
-                    end
+                    vga_writedata    <= vga_wr_rem[7:0];
+                    vga_wr_rem       <= {8'h00, vga_wr_rem[23:8]};
+                end else begin
+                    vga_wr_done <= 1;
+                    state <= IDLE;
+                    vga_busy <= 0;
                 end
             end
             default: ;
         endcase
+
+        if (vga_post_req && !launch_direct) begin
+            vf_mem[vf_wr_ptr] <= {lfb_rgn, cpu_addr[21:0], cpu_be, cpu_din};
+            vf_wr_ptr         <= vf_wr_ptr + VF_ABITS'(1);
+            vf_push_now       = 1'b1;
+        end
+        if (vf_pop_now) begin
+            vf_rd_ptr <= vf_rd_ptr + VF_ABITS'(1);
+        end
+        vf_cnt <= vf_cnt + (vf_push_now ? (VF_ABITS+1)'(1) : (VF_ABITS+1)'(0)) - (vf_pop_now ? (VF_ABITS+1)'(1) : (VF_ABITS+1)'(0));
     end
 end
 

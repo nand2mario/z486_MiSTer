@@ -22,6 +22,7 @@ module tb_floppy_io;
         .io_read(io_read), .io_write(io_write),
         .io_writedata(io_writedata), .io_readdata(io_readdata),
         .ide_readdata(32'd0), .ide_hold(1'b0),
+        .vga_wr_pending(1'b0),
         .direct_readdata(8'hff), .direct_handled(1'b0)
     );
     wire selected = io_address[15:3] == (16'h3f0 >> 3);

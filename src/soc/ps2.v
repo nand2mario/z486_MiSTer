@@ -27,6 +27,7 @@
 // PS/2 Controller Module - Implements 8042/8255 compatible PS/2 keyboard and mouse controller
 // This module interfaces with PS/2 keyboard and mouse devices and provides register-based
 // access for CPU communication, handling the PS/2 protocol and scan code translation
+(* altera_attribute = "-name OPTIMIZATION_TECHNIQUE AREA; -name QII_AUTO_PACKED_REGISTERS NORMAL" *)
 module ps2
 (
 	// System interface

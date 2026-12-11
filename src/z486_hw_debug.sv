@@ -12,6 +12,7 @@
 // allowing all already-exposed or in-flight bursts (and any active hps_ext
 // mgmt transfer) to finish cleanly. While !run (cold/OSD reset, ioctl download,
 // or BIOS boot copy), clk_cpu_ce and mem_gate_allow are forced high.
+(* altera_attribute = "-name OPTIMIZATION_TECHNIQUE AREA; -name QII_AUTO_PACKED_REGISTERS NORMAL" *)
 module z486_hw_debug #(
     parameter bit     ENABLE_HW_DEBUG  = 1'b1,
     parameter integer TRACE_LOG2_DEPTH = 9,
@@ -53,6 +54,7 @@ module z486_hw_debug #(
     output logic        bus_mem0_valid,
     input  logic        bus_mem0_ready,
     input  logic        bus_mem0_resp_valid,
+    input  logic        bus_mem0_line_resp_valid,
 
     input  logic        core_mem1_valid,
     output logic        core_mem1_ready,
@@ -243,11 +245,16 @@ module z486_hw_debug #(
                         ddram_exposed_q <= 1'b0;
 
                     // Track outstanding read response beats so clk_cpu stays active
-                    // through the final resp_valid / dout_ready beat.
-                    if (mem0_accept && !core_mem0_write)
-                        mem0_rd_rem_q <= mem0_rd_rem_q + eff_burst0 - {3'd0, bus_mem0_resp_valid};
-                    else if (bus_mem0_resp_valid && (mem0_rd_rem_q != 4'd0))
-                        mem0_rd_rem_q <= mem0_rd_rem_q - 4'd1;
+                    // through the final resp_valid / dout_ready beat (wide L2 line hits
+                    // retire 4 beats in one cycle).
+                    begin : mem0_rd_track
+                        logic [3:0] mem0_dec;
+                        mem0_dec = bus_mem0_line_resp_valid ? 4'd4 : {3'd0, bus_mem0_resp_valid};
+                        if (mem0_accept && !core_mem0_write)
+                            mem0_rd_rem_q <= mem0_rd_rem_q + eff_burst0 - mem0_dec;
+                        else if (mem0_dec != 4'd0)
+                            mem0_rd_rem_q <= (mem0_rd_rem_q > mem0_dec) ? (mem0_rd_rem_q - mem0_dec) : 4'd0;
+                    end
 
                     if (mem1_accept && !core_mem1_write)
                         mem1_rd_rem_q <= mem1_rd_rem_q + eff_burst1 - {3'd0, bus_mem1_resp_valid};

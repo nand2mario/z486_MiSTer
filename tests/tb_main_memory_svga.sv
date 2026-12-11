@@ -47,6 +47,7 @@ module tb_main_memory_svga #(parameter ENABLE_SHARED_MAILBOX = 0);
     logic [1:0] vga_read_plane = 0;
     logic [1:0] vga_write_mode = 0;
     logic vga_wr_done;
+    logic vga_wr_pending;
     logic [28:0] fb_ddram_addr;
     logic [63:0] fb_ddram_din;
     logic [7:0] fb_ddram_be;

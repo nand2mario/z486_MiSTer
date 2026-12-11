@@ -267,6 +267,8 @@ END ENTITY ascal;
 --##############################################################################
 
 ARCHITECTURE rtl OF ascal IS
+	ATTRIBUTE altera_attribute : string;
+	ATTRIBUTE altera_attribute OF rtl : ARCHITECTURE IS "-name OPTIMIZATION_TECHNIQUE AREA; -name QII_AUTO_PACKED_REGISTERS NORMAL";
 
 	CONSTANT MASK_NEAREST        : natural :=0;
 	CONSTANT MASK_BILINEAR       : natural :=1;

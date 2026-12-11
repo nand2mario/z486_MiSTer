@@ -24,6 +24,7 @@
  * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
+(* altera_attribute = "-name OPTIMIZATION_TECHNIQUE AREA; -name QII_AUTO_PACKED_REGISTERS NORMAL" *)
 module rtc #(
 	parameter [0:0] FPU_PRESENT = 1'b0
 ) (
@@ -207,18 +208,14 @@ end
 
 //------------------------------------------------------------------------------
 
-wire max_second = 
-    (crb_binarymode && rtc_second >= 8'd59) ||
-    (~(crb_binarymode) && (rtc_second[7:4] >= 4'd6 || (rtc_second[7:4] == 4'd5 && rtc_second[3:0] >= 4'd9)));
+wire max_second = rtc_second >= (crb_binarymode ? 8'd59 : 8'h59);
 
 wire [7:0] next_second =
     (max_second)?                                       8'd0 :
     (~(crb_binarymode) && rtc_second[3:0] >= 4'd9)?     { rtc_second[7:4] + 4'd1, 4'd0 } :
                                                         rtc_second + 8'd1;
 
-wire max_minute = 
-    (crb_binarymode && rtc_minute >= 8'd59) ||
-    (~(crb_binarymode) && (rtc_minute[7:4] >= 4'd6 || (rtc_minute[7:4] == 4'd5 && rtc_minute[3:0] >= 4'd9)));
+wire max_minute = rtc_minute >= (crb_binarymode ? 8'd59 : 8'h59);
 
 wire [7:0] next_minute =
     (max_minute)?                                       8'd0 :
@@ -262,60 +259,45 @@ wire leap_year =
     (crb_binarymode    && rtc_year[1:0] == 2'b00) ||
     (~(crb_binarymode) && ((rtc_year[1:0] == 2'b00 && rtc_year[4] == 1'b0) || (rtc_year[1:0] == 2'b10 && rtc_year[4] == 1'b1)));
 
-wire max_dayofmonth = 
-    (crb_binarymode && (
-        (rtc_month <= 8'd1  && rtc_dayofmonth >= 8'd31) ||
-        (rtc_month == 8'd2  && ((~(leap_year) && rtc_dayofmonth >= 8'd28) || (leap_year && rtc_dayofmonth >= 8'd29))) ||
-        (rtc_month == 8'd3  && rtc_dayofmonth >= 8'd31) ||
-        (rtc_month == 8'd4  && rtc_dayofmonth >= 8'd30) ||
-        (rtc_month == 8'd5  && rtc_dayofmonth >= 8'd31) ||
-        (rtc_month == 8'd6  && rtc_dayofmonth >= 8'd30) ||
-        (rtc_month == 8'd7  && rtc_dayofmonth >= 8'd31) ||
-        (rtc_month == 8'd8  && rtc_dayofmonth >= 8'd31) ||
-        (rtc_month == 8'd9  && rtc_dayofmonth >= 8'd30) ||
-        (rtc_month == 8'd10 && rtc_dayofmonth >= 8'd31) ||
-        (rtc_month == 8'd11 && rtc_dayofmonth >= 8'd30) ||
-        (rtc_month >= 8'd12 && rtc_dayofmonth >= 8'd31))
-    ) ||
-    (~(crb_binarymode) && (
-        (rtc_month <= 8'h01 && (rtc_dayofmonth[7:4] >= 4'd4 || (rtc_dayofmonth[7:4] == 4'd3 && rtc_dayofmonth[3:0] >= 4'd1))) ||
-        (rtc_month == 8'h02 && ((~(leap_year) && (rtc_dayofmonth[7:4] >= 4'd3 || (rtc_dayofmonth[7:4] == 4'd2 && rtc_dayofmonth[3:0] >= 4'd8))) ||
-                               (leap_year    && (rtc_dayofmonth[7:4] >= 4'd3 || (rtc_dayofmonth[7:4] == 4'd2 && rtc_dayofmonth[3:0] >= 4'd9))))) ||
-        (rtc_month == 8'h03 && (rtc_dayofmonth[7:4] >= 4'd4 || (rtc_dayofmonth[7:4] == 4'd3 && rtc_dayofmonth[3:0] >= 4'd1))) ||
-        (rtc_month == 8'h04 && (rtc_dayofmonth[7:4] >= 4'd4 || (rtc_dayofmonth[7:4] == 4'd3))) ||
-        (rtc_month == 8'h05 && (rtc_dayofmonth[7:4] >= 4'd4 || (rtc_dayofmonth[7:4] == 4'd3 && rtc_dayofmonth[3:0] >= 4'd1))) ||
-        (rtc_month == 8'h06 && (rtc_dayofmonth[7:4] >= 4'd4 || (rtc_dayofmonth[7:4] == 4'd3))) ||
-        (rtc_month == 8'h07 && (rtc_dayofmonth[7:4] >= 4'd4 || (rtc_dayofmonth[7:4] == 4'd3 && rtc_dayofmonth[3:0] >= 4'd1))) ||
-        (rtc_month == 8'h08 && (rtc_dayofmonth[7:4] >= 4'd4 || (rtc_dayofmonth[7:4] == 4'd3 && rtc_dayofmonth[3:0] >= 4'd1))) ||
-        (rtc_month == 8'h09 && (rtc_dayofmonth[7:4] >= 4'd4 || (rtc_dayofmonth[7:4] == 4'd3))) ||
-        (rtc_month == 8'h10 && (rtc_dayofmonth[7:4] >= 4'd4 || (rtc_dayofmonth[7:4] == 4'd3 && rtc_dayofmonth[3:0] >= 4'd1))) ||
-        (rtc_month == 8'h11 && (rtc_dayofmonth[7:4] >= 4'd4 || (rtc_dayofmonth[7:4] == 4'd3))) ||
-        (rtc_month >= 8'h12 && (rtc_dayofmonth[7:4] >= 4'd4 || (rtc_dayofmonth[7:4] == 4'd3 && rtc_dayofmonth[3:0] >= 4'd1))))
-    );
+// Compact single-comparator day-of-month limit (equivalent to 24-branch BCD/binary tree)
+reg [7:0] dom_limit;
+always @* begin
+    if (crb_binarymode) begin
+        case (rtc_month)
+            8'd2:                      dom_limit = leap_year ? 8'd29 : 8'd28;
+            8'd4, 8'd6, 8'd9, 8'd11:   dom_limit = 8'd30;
+            default:                   dom_limit = 8'd31;
+        endcase
+    end else begin
+        case (rtc_month)
+            8'h02:                     dom_limit = leap_year ? 8'h29 : 8'h28;
+            8'h04, 8'h06, 8'h09, 8'h11:dom_limit = 8'h30;
+            default:                   dom_limit = 8'h31;
+        endcase
+    end
+end
+wire max_dayofmonth = (rtc_dayofmonth >= dom_limit);
 
 wire [7:0] next_dayofmonth =
     (max_dayofmonth)?                                       8'd1 :
     (~(crb_binarymode) && rtc_dayofmonth[3:0] >= 4'd9)?     { rtc_dayofmonth[7:4] + 4'd1, 4'd0 } :
                                                             rtc_dayofmonth + 8'd1;
 
-wire max_month =
-    (crb_binarymode && rtc_month >= 8'd12) || (~(crb_binarymode) && (rtc_month[7:4] >= 4'd2 || (rtc_month[7:4] == 4'd1 && rtc_month[3:0] >= 4'd2)));
+wire max_month = rtc_month >= (crb_binarymode ? 8'd12 : 8'h12);
 
 wire [7:0] next_month =
     (max_month)?                                    8'd1 :
     (~(crb_binarymode) && rtc_month[3:0] >= 4'd9)?  { rtc_month[7:4] + 4'd1, 4'd0 } :
                                                     rtc_month + 8'd1;
     
-wire max_year =
-    (crb_binarymode && rtc_year >= 8'd99) || (~(crb_binarymode) && (rtc_year[7:4] >= 4'd10 || (rtc_year[7:4] == 4'd9 && rtc_year[3:0] >= 4'd9)));
+wire max_year = rtc_year >= (crb_binarymode ? 8'd99 : 8'h99);
 
 wire [7:0] next_year =
     (max_year)?                                     8'd0 :
     (~(crb_binarymode) && rtc_year[3:0] >= 4'd9)?   { rtc_year[7:4] + 4'd1, 4'd0 } :
                                                     rtc_year + 8'd1;
 
-wire max_century =
-    (crb_binarymode && rtc_century >= 8'd99) || (~(crb_binarymode) && (rtc_century[7:4] >= 4'd10 || (rtc_century[7:4] == 4'd9 && rtc_century[3:0] >= 4'd9)));
+wire max_century = rtc_century >= (crb_binarymode ? 8'd99 : 8'h99);
 
 wire [7:0] next_century =
     (max_century)?                                      8'd0 :

@@ -19,6 +19,7 @@
 //
 //============================================================================
 
+(* altera_attribute = "-name OPTIMIZATION_TECHNIQUE AREA; -name QII_AUTO_PACKED_REGISTERS NORMAL" *)
 module alsa
 #(
 	parameter CLK_RATE = 24576000

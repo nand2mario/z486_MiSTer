@@ -100,19 +100,17 @@ function integer ns_to_cycles;
     end
 endfunction
 
-// localparam integer FREQ66 = 66_000_000;
-localparam integer FREQ66 = 75_000_000;   // pushing the edge
-localparam integer T_RP_NS = FAST_GRADE ? 18 : 21;
+localparam integer T_RP_NS  = FAST_GRADE ? 18 : 21;
 localparam integer T_RCD_NS = FAST_GRADE ? 18 : 21;
-localparam integer T_RC_NS = FAST_GRADE ? 60 : 63;
-localparam integer T_WR_NS = FAST_GRADE ? 12 : 14;
+localparam integer T_RC_NS  = FAST_GRADE ? 60 : 63;
+localparam integer T_WR_NS  = FAST_GRADE ? 12 : 14;
 
 localparam integer CAS_I   = (FREQ <= 100_000_000) ? 2 : 3;
-localparam integer T_WR_I  = (FREQ <= FREQ66) ? 1 : ns_to_cycles(T_WR_NS);
+localparam integer T_WR_I  = ns_to_cycles(T_WR_NS);
 localparam integer T_MRD_I = 2;
-localparam integer T_RP_I  = (FREQ <= FREQ66) ? 1 : ns_to_cycles(T_RP_NS);
-localparam integer T_RCD_I = (FREQ <= FREQ66) ? 1 : ns_to_cycles(T_RCD_NS);
-localparam integer T_RC_I  = (FREQ <= FREQ66) ? 4 : ns_to_cycles(T_RC_NS);
+localparam integer T_RP_I  = ns_to_cycles(T_RP_NS);
+localparam integer T_RCD_I = ns_to_cycles(T_RCD_NS);
+localparam integer T_RC_I  = (ns_to_cycles(T_RC_NS) < 4) ? 4 : ns_to_cycles(T_RC_NS);
 localparam integer T_DAL_I = T_WR_I + T_RP_I;
 
 localparam [3:0] CAS   = CAS_I[3:0];

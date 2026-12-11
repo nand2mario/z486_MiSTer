@@ -278,6 +278,11 @@ wire ide0_reset = rst[3];
 wire ide1_reset = rst[5];
 
 wire        a20_enable;
+reg         a20_enable_r;
+always @(posedge clk_sys) begin
+    if (rst[0]) a20_enable_r <= 1'b1;
+    else        a20_enable_r <= a20_enable;
+end
 wire  [7:0] dma_floppy_readdata;
 wire        dma_floppy_tc;
 wire  [7:0] dma_floppy_writedata;
@@ -535,7 +540,7 @@ z486 #(
     .x87_ignne         (x87_ignne),
     .snoop_addr        (dma_snoop_addr),
     .snoop_valid       (dma_snoop_valid),
-    .a20_enable        (a20_enable),
+    .a20_enable        (a20_enable_r),
 	.cpu_speed_sel     (cpu_speed_selected),
 	.fast_off_req      (fast_off),
 	.cache_off_req     (cache_off),
@@ -639,6 +644,7 @@ always @(posedge clk_sys) begin
 end
 
 wire vga_wr_done;    // unused in ready path, still connected to main_memory output
+wire vga_wr_pending; // posted VGA/SVGA write FIFO active (orders VGA I/O 0x3B0-0x3DF)
 reg zsst_read_pending;
 wire zsst_read_response = zsst_read_pending && zsst_host_rsp_valid;
 wire mem_bus_resp_valid = avm_readdatavalid | zsst_read_response;
@@ -748,6 +754,7 @@ main_memory #(.ENABLE_SHARED_MAILBOX(ENABLE_SHARED_MAILBOX)) main_memory (
 	.vga_read_plane    (video_read_plane),
 	.vga_write_mode    (video_write_mode),
 	.vga_wr_done       (vga_wr_done),
+	.vga_wr_pending    (vga_wr_pending),
 
 	// DDR3 SVGA framebuffer read/write port (muxed onto ddram_* after boot)
 	.fb_ddram_addr        (fb_ddram_addr),
@@ -900,6 +907,7 @@ iobus_adapter #(
     .ide_32            (iobus_ide_32),
     .ide_hold          (ide0_wait | ide1_wait |
                         (iobus_ide_read && ((ide0_cs && ide0_nodata) || (ide1_cs && ide1_nodata)))),
+    .vga_wr_pending    (vga_wr_pending),
     // Direct-handled (unused)
     .direct_readdata   (8'hFF),
     .direct_handled    (1'b0)

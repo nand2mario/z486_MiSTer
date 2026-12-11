@@ -41,6 +41,7 @@
 `timescale 1ns / 1ps
 `default_nettype none
 
+(* altera_attribute = "-name OPTIMIZATION_TECHNIQUE AREA; -name QII_AUTO_PACKED_REGISTERS NORMAL" *)
 module opl3
     import opl3_pkg::*;
 (

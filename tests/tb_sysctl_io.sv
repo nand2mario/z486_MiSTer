@@ -28,6 +28,7 @@ module tb_sysctl_io;
         .io_writedata, .io_readdata,
         .ide_address(), .ide_read(), .ide_write(), .ide_writedata(),
         .ide_readdata(32'd0), .ide_32(), .ide_hold(1'b0),
+        .vga_wr_pending(1'b0),
         .direct_readdata(8'hff), .direct_handled(1'b0)
     );
     sysctl dut (

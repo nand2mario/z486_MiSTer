@@ -51,6 +51,8 @@ END ENTITY pll_hdmi_adj;
 --##############################################################################
 
 ARCHITECTURE rtl OF pll_hdmi_adj IS
+  ATTRIBUTE altera_attribute : string;
+  ATTRIBUTE altera_attribute OF rtl : ARCHITECTURE IS "-name OPTIMIZATION_TECHNIQUE AREA; -name QII_AUTO_PACKED_REGISTERS NORMAL";
 
   SIGNAL i_clk,i_de,i_de2,i_vss,i_vss2,i_vss_delay,i_ce : std_logic;
   SIGNAL i_linecpt,i_line : natural RANGE 0 TO 2**12-1;
