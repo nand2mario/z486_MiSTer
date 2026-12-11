@@ -112,6 +112,16 @@ $(OBJ_DIR)/Vtb_vga_plane_ram: tb_vga_plane_ram.sv ../src/soc/vga.v ../src/common
 	$(VERILATOR) --binary --timing -Wno-fatal --Mdir $(OBJ_DIR)/vga_plane_ram \
 		--top-module tb_vga_plane_ram $^ -o ../Vtb_vga_plane_ram
 
+.PHONY: test-vga-corner-cases
+test-vga-corner-cases: $(OBJ_DIR)/Vtb_vga_corner_cases
+	./$(OBJ_DIR)/Vtb_vga_corner_cases
+
+test: test-vga-corner-cases
+
+$(OBJ_DIR)/Vtb_vga_corner_cases: tb_vga_corner_cases.sv ../src/soc/vga.v ../src/common/dpram.v | $(OBJ_DIR)
+	$(VERILATOR) --binary --timing -Wno-fatal --Mdir $(OBJ_DIR)/vga_corner_cases \
+		--top-module tb_vga_corner_cases $^ -o ../Vtb_vga_corner_cases
+
 $(OBJ_DIR):
 	mkdir -p $@
 
