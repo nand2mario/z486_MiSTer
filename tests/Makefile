@@ -42,6 +42,19 @@ $(OBJ_DIR)/Vtb_sysctl_io: tb_sysctl_io.sv ../src/iobus_adapter.sv ../src/soc/sys
 $(OBJ_DIR)/sysctl_probe.img: programs/sysctl_probe.asm | $(OBJ_DIR)
 	nasm -f bin $< -o $@
 
+.PHONY: test-audio-mix
+test-audio-mix: $(OBJ_DIR)/Vtb_audio_mix
+	./$(OBJ_DIR)/Vtb_audio_mix
+
+test: test-audio-mix
+
+$(OBJ_DIR)/audio_mods.sv: ../z486_mister.sv | $(OBJ_DIR)
+	sed -n '/^module mix_dc_block/,/^endmodule/p;/^module acompr/,/^endmodule/p' $< > $@
+
+$(OBJ_DIR)/Vtb_audio_mix: tb_audio_mix.sv $(OBJ_DIR)/audio_mods.sv | $(OBJ_DIR)
+	$(VERILATOR) --binary --timing -Wno-fatal --Mdir $(OBJ_DIR)/audio_mix \
+		--top-module tb_audio_mix $^ -o ../Vtb_audio_mix
+
 test: $(OBJ_DIR)/Vtb_iobus_adapter $(OBJ_DIR)/Vtb_floppy_io $(OBJ_DIR)/Vtb_pit_io $(OBJ_DIR)/Vtb_rtc_ram_size $(OBJ_DIR)/Vtb_sdram_size $(OBJ_DIR)/Vtb_sdram_partial $(OBJ_DIR)/Vtb_main_memory_svga $(OBJ_DIR)/Vtb_vga_fb_dimensions $(OBJ_DIR)/Vtb_vga_ondemand_mode13 $(OBJ_DIR)/Vtb_vga_dword_write $(OBJ_DIR)/Vtb_vga_plane_ram $(OBJ_DIR)/Vtb_mt32pi
 	./$(OBJ_DIR)/Vtb_opl_host_if
 	./$(OBJ_DIR)/Vtb_opl3_sbpro
