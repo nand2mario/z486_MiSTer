@@ -6,8 +6,10 @@
 // Registers occupy 20h I/O ports (the usual base is 300h): 00h-0Fh the DP8390
 // registers in pages selected by CR[7:6], 10h-17h the data port, 18h-1Fh the
 // reset port. The buffer RAM is at 4000h-7FFFh in remote DMA space, the
-// address PROM (each byte twice, 'WW' at 0Eh/0Fh: a 16-bit NE2000) at
-// 0000h-001Fh.
+// address PROM at 0000h-001Fh: 16 bytes, each read twice, the MAC address in
+// bytes 0-5 and 'WW' in bytes 14-15 (1Ch-1Fh doubled), which marks a 16-bit
+// NE2000. The Windows 95/NT NE2000 driver looks for 'WW' (or 'BB') in the
+// second half and fails to start the card (Code 10) without it.
 //
 // Bus: io_cs selects the card; io_read/io_write are one-cycle strobes, and
 // io_readdata is registered on the io_read edge (the side effect, such as a
@@ -96,7 +98,7 @@ function automatic [7:0] prom(input [4:0] a);
         4'd3: prom = MAC[23:16];
         4'd4: prom = MAC[15:8];
         4'd5: prom = MAC[7:0];
-        4'd7: prom = 8'h57;
+        4'd14, 4'd15: prom = 8'h57;
         default: prom = 8'h00;
     endcase
 endfunction
