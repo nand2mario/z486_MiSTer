@@ -105,6 +105,16 @@ module system (
     output        dbg_uart_we,
     output        mpu_uart_tx,
 
+    // COM1: a 16550 on 3F8h, IRQ 4, for the MiSTer's serial line (P2i Lab, as ao486)
+    input         com1_rx,
+    output        com1_tx,
+    input         com1_cts_n,
+    input         com1_dsr_n,
+    input         com1_dcd_n,
+    output        com1_rts_n,
+    output        com1_dtr_n,
+    input         com1_turbo,       // the line runs at 3.125 Mbit/s for "115200" ("Turbo 115200")
+
     // SignalTap anchors for the boot-ROM / reset-vector path.
     output [31:0] dbg_sd_avm_address,
     output [31:0] dbg_sd_avm_writedata,
@@ -869,6 +879,7 @@ wire [7:0] iobus_readdata8 =
 	( rtc_cs                                 ) ? rtc_readdata      :
 	( sb_cs|fm_cs                            ) ? sound_readdata    :
 	( mpu_cs                                 ) ? mpu_readdata      :
+	( uart1_cs                               ) ? uart1_readdata    :
 	( joy_cs                                 ) ? joystick_readdata :
 	( vga_b_cs|vga_c_cs|vga_d_cs             ) ? vga_io_readdata   :
 	( debug_port_cs                          ) ? 8'hE9             :
@@ -1655,6 +1666,46 @@ always @(posedge clk_sys) begin
     end
 end
 
+
+// -----------------------------------------------------------------------------
+// COM1 (P2i Lab, 2026-11-30): the 16550 of ao486 on 3F8h-3FFh and IRQ 4, for the MiSTer's serial
+// line (UART mode PPP or Console in the MiSTer menu: internet with Trumpet Winsock, a terminal).
+// Its reference clock is an enable of clk_sys from a phase accumulator: 1.8432 MHz as on a PC
+// serial card (divisor 1 = 115200 bit/s), or 50 MHz when the MiSTer runs the line at 3.125 Mbit/s
+// ("Turbo 115200": divisor 1 = 3.125 Mbit/s, as ao486's PLL does).
+// -----------------------------------------------------------------------------
+
+localparam [31:0] COM1_INC     = (64'd1843200  << 32) / SYS_FREQ;
+localparam [31:0] COM1_INC_TRB = (64'd50000000 << 32) / SYS_FREQ;
+
+reg [31:0] com1_acc;
+reg        com1_br_ce;
+always @(posedge clk_sys) {com1_br_ce, com1_acc} <= {1'b0, com1_acc} + {1'b0, com1_turbo ? COM1_INC_TRB : COM1_INC};
+
+com_uart com1
+(
+	.clk       (clk_sys),
+	.reset     (reset),
+
+	.address   (iobus_address[2:0]),
+	.write     (iobus_write),
+	.writedata (iobus_writedata_byte),
+	.read      (iobus_read),
+	.readdata  (uart1_readdata),
+	.cs        (uart1_cs),
+
+	.br_ce     (com1_br_ce),
+	.rx        (com1_rx),
+	.tx        (com1_tx),
+	.cts_n     (com1_cts_n),
+	.dcd_n     (com1_dcd_n),
+	.dsr_n     (com1_dsr_n),
+	.ri_n      (1'b1),
+	.rts_n     (com1_rts_n),
+	.dtr_n     (com1_dtr_n),
+
+	.irq       (irq_4)
+);
 
 // -----------------------------------------------------------------------------
 // Minimal MPU-401 UART/dumb mode output.

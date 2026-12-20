@@ -601,6 +601,16 @@ system #(
 	.dbg_uart_byte       (dbg_uart_byte_w),
 	.dbg_uart_we         (dbg_uart_we_w),
 
+	// COM1 (com_uart_model.sv): a line with nothing on it, its modem lines on (CTS, DSR, DCD)
+	.com1_rx             (1'b1),
+	.com1_tx             (),
+	.com1_cts_n          (1'b0),
+	.com1_dsr_n          (1'b0),
+	.com1_dcd_n          (1'b0),
+	.com1_rts_n          (),
+	.com1_dtr_n          (),
+	.com1_turbo          (1'b0),
+
 	.dbg_sd_avm_address  (dbg_sd_avm_address),
 	.dbg_sd_avm_writedata(dbg_sd_avm_writedata),
 	.dbg_sd_avm_write    (dbg_sd_avm_write),
