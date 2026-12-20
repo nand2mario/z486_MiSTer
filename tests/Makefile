@@ -100,6 +100,16 @@ $(OBJ_DIR)/Vtb_vga_fb_dimensions: tb_vga_fb_dimensions.sv ../src/soc/vga.v ../sr
 	$(VERILATOR) --binary --timing -Wno-fatal --Mdir $(OBJ_DIR)/vga_fb_dimensions \
 		--top-module tb_vga_fb_dimensions $^ -o ../Vtb_vga_fb_dimensions
 
+.PHONY: test-vga-first-dot
+test-vga-first-dot: $(OBJ_DIR)/Vtb_vga_first_dot
+	./$(OBJ_DIR)/Vtb_vga_first_dot
+
+test: test-vga-first-dot
+
+$(OBJ_DIR)/Vtb_vga_first_dot: tb_vga_first_dot.sv ../src/soc/vga.v ../src/common/dpram.v | $(OBJ_DIR)
+	$(VERILATOR) --binary --timing -Wno-fatal --Mdir $(OBJ_DIR)/vga_first_dot \
+		--top-module tb_vga_first_dot $^ -o ../Vtb_vga_first_dot
+
 $(OBJ_DIR)/Vtb_vga_dword_write: tb_vga_dword_write.sv ../src/soc/vga.v ../src/common/dpram.v | $(OBJ_DIR)
 	$(VERILATOR) --binary --timing -Wno-fatal --Mdir $(OBJ_DIR)/vga_dword_write \
 		--top-module tb_vga_dword_write $^ -o ../Vtb_vga_dword_write
