@@ -35,7 +35,8 @@ CPU_SOURCES = \
 		  $(DZ)/paging_tlb.sv $(DZ)/paging_walker.sv \
 		  $(DZ)/x87/x87_pkg.sv $(DZ)/x87/x87_ucode_pkg.sv $(DZ)/x87/x87_ucode_rom.sv \
 		  $(DZ)/x87/x87_sequencer.sv $(DZ)/x87/x87_executor.sv \
-		  $(DZ)/x87/x87_transfer_fifo.sv $(DZ)/x87/x87_stack_mem.sv \
+		  $(DZ)/x87/x87_fp_div.sv $(DZ)/x87/x87_fp_mul.sv $(DZ)/x87/x87_fp_add.sv \
+		  $(DZ)/x87/x87_transfer_fifo.sv \
 		  $(DZ)/x87/x87_command_rom.sv $(DZ)/x87/x87_control.sv \
 		  $(DZ)/z486.sv
 

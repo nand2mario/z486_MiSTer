@@ -806,6 +806,9 @@ static void step() {
 
 	tb.clk_sys = !tb.clk_sys;
 	posedge = tb.clk_sys;
+	if (posedge) {
+		tb.clk_soc = !tb.clk_soc;
+	}
 	tb.eval();
 
 	// clk_audio is an independent 24.576 MHz board clock. Each step is one
@@ -1047,12 +1050,16 @@ static void full_step() {
 }
 
 static void pulse_mgmt_write(uint16_t addr, uint16_t data) {
+	// Ensure alignment so clk_soc rises once while mgmt_write is asserted.
+	if (tb.clk_soc) full_step();
 	tb.mgmt_address = addr;
 	tb.mgmt_writedata = data;
 	tb.mgmt_write = 1;
 	tb.mgmt_read = 0;
 	full_step();
+	full_step();
 	tb.mgmt_write = 0;
+	full_step();
 	full_step();
 }
 
@@ -1822,6 +1829,7 @@ int main(int argc, char** argv) {
 	}
 
 	tb.clk_sys = 0;
+	tb.clk_soc = 0;
 	tb.clk_audio = 0;
 	tb.reset = 1;
 	// MiSTer status option index: 64/128/16/32MB (64MB is the default).
@@ -2699,12 +2707,16 @@ int main(int argc, char** argv) {
 		}
 		tb.sim_soft_reset = (sim_soft_reset_cycles > 0) ? 1 : 0;
 		if (sim_soft_reset_cycles > 0) sim_soft_reset_cycles--;
-		tb.mgmt_read = 0;
-		tb.mgmt_write = 0;
-		g_ide_time = sim_time;
-		ide0.tick(tb);
-		if (!tb.mgmt_read && !tb.mgmt_write) ide1.tick(tb);
-		if (!tb.mgmt_read && !tb.mgmt_write) floppy0.tick(tb);
+		// Peripherals (IDE, floppy, RTC) run on clk_soc = clk_sys / 2.
+		// Advance HPS management ticks only on the cycle preceding a clk_soc rising edge.
+		if (!tb.clk_soc) {
+			tb.mgmt_read = 0;
+			tb.mgmt_write = 0;
+			g_ide_time = sim_time;
+			ide0.tick(tb);
+			if (!tb.mgmt_read && !tb.mgmt_write) ide1.tick(tb);
+			if (!tb.mgmt_read && !tb.mgmt_write) floppy0.tick(tb);
+		}
 
 		if (!tb.clk_sys) {
 			keyboard_send_pre(cycle);

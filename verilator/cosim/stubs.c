@@ -569,7 +569,7 @@ int cpu_iscyrix = 0, cpu_isintel = 0;
 int cpu_inited = 0;
 uint64_t cpu_CR4_mask = 0;
 uint16_t cpu_cur_status = 0;
-int CPUID = 0;
+int CPUID = 1;
 int cpu_cache_int_enabled = 0;
 int cpu_cache_ext_enabled = 0;
 uint32_t addr64a_2[8] = {0};
@@ -642,9 +642,21 @@ __attribute__((weak)) void x86_int_sw(int num) { deliver_int(num); }
 __attribute__((weak)) int x86_int_sw_rm(int num) { deliver_int(num); return 0; }
 __attribute__((weak)) void x86illegal(void) { x86_int(6); }
 
-/* CPUID */
+/* CPUID (Intel486 SL-enhanced / DX2 / DX4) */
 int cpu_has_feature(int feature) { (void)feature; return 0; }
-void cpu_CPUID(void) { /* 386 doesn't have CPUID */ }
+void cpu_CPUID(void) {
+    if (EAX == 0) {
+        EAX = 0x00000001u;
+        EBX = 0x756E6547u; /* "Genu" */
+        EDX = 0x49656E69u; /* "ineI" */
+        ECX = 0x6C65746Eu; /* "ntel" */
+    } else {
+        EAX = hasfpu ? 0x00000410u : 0x00000420u;
+        EBX = 0x00000000u;
+        ECX = 0x00000000u;
+        EDX = hasfpu ? 0x00000001u : 0x00000000u;
+    }
+}
 void cpu_RDMSR(void) { x86gpf(NULL, 0); }
 void cpu_WRMSR(void) { x86gpf(NULL, 0); }
 void cpu_update_waitstates(void) { }

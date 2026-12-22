@@ -7,7 +7,6 @@ set_global_assignment -name MIF_FILE src/z486/dispatch_grp.mif
 set_global_assignment -name MIF_FILE src/z486/ucode.mif
 set_global_assignment -name MIF_FILE src/z486/x87/x87_ucode.mif
 set_global_assignment -name MIF_FILE src/z486/x87/x87_command_decode.mif
-set_global_assignment -name MIF_FILE src/z486/x87/x87_logexp_tables.mif
 
 set_global_assignment -name SYSTEMVERILOG_FILE src/z486/z486_pkg.sv
 set_global_assignment -name SYSTEMVERILOG_FILE src/z486/z486_roms.sv
@@ -31,8 +30,10 @@ set_global_assignment -name SYSTEMVERILOG_FILE src/z486/x87/x87_ucode_pkg.sv
 set_global_assignment -name SYSTEMVERILOG_FILE src/z486/x87/x87_ucode_rom.sv
 set_global_assignment -name SYSTEMVERILOG_FILE src/z486/x87/x87_sequencer.sv
 set_global_assignment -name SYSTEMVERILOG_FILE src/z486/x87/x87_executor.sv
+set_global_assignment -name SYSTEMVERILOG_FILE src/z486/x87/x87_fp_div.sv
+set_global_assignment -name SYSTEMVERILOG_FILE src/z486/x87/x87_fp_mul.sv
+set_global_assignment -name SYSTEMVERILOG_FILE src/z486/x87/x87_fp_add.sv
 set_global_assignment -name SYSTEMVERILOG_FILE src/z486/x87/x87_transfer_fifo.sv
-set_global_assignment -name SYSTEMVERILOG_FILE src/z486/x87/x87_stack_mem.sv
 set_global_assignment -name SYSTEMVERILOG_FILE src/z486/x87/x87_command_rom.sv
 set_global_assignment -name SYSTEMVERILOG_FILE src/z486/x87/x87_control.sv
 set_global_assignment -name SYSTEMVERILOG_FILE src/z486/z486.sv

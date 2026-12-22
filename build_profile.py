@@ -42,15 +42,17 @@ class Profile:
     description: str
     pll_summary: str
     clock_rate_hz: int
+    enable_hw_debug: bool
     assignments: tuple[tuple[str, str], ...]
 
 
 PROFILES: dict[str, Profile] = {
     "base": Profile(
         name="base",
-        description="50 MHz clk_sys, 225 degree SDRAM clock, conservative Quartus optimization",
-        pll_summary="50 MHz, SDRAM phase 225 deg",
+        description="50 MHz clk_cpu / 25 MHz clk_soc, 225 deg SDRAM, HW debugger enabled",
+        pll_summary="50 / 25 MHz, SDRAM phase 225 deg",
         clock_rate_hz=50_000_000,
+        enable_hw_debug=True,
         assignments=(
             ("OPTIMIZATION_MODE", "BALANCED"),
             ("ALLOW_POWER_UP_DONT_CARE", "ON"),
@@ -60,9 +62,10 @@ PROFILES: dict[str, Profile] = {
     ),
     "debug": Profile(
         name="debug",
-        description="65 MHz clk_sys, 180 degree SDRAM clock, default-ish Quartus optimization",
-        pll_summary="65 MHz, SDRAM phase 180 deg",
+        description="65 MHz clk_cpu / 32.5 MHz clk_soc, 180 deg SDRAM, HW debugger enabled",
+        pll_summary="65 / 32.5 MHz, SDRAM phase 180 deg",
         clock_rate_hz=65_000_000,
+        enable_hw_debug=True,
         assignments=(
             ("OPTIMIZATION_MODE", "BALANCED"),
             ("ALLOW_POWER_UP_DONT_CARE", "ON"),
@@ -70,19 +73,47 @@ PROFILES: dict[str, Profile] = {
             ("FITTER_AGGRESSIVE_ROUTABILITY_OPTIMIZATION", "ALWAYS"),
         ),
     ),
+    "stable": Profile(
+        name="stable",
+        description="75 MHz clk_cpu / 37.5 MHz clk_soc, 180 deg SDRAM, STA-closed target, HW debug off",
+        pll_summary="75 / 37.5 MHz, SDRAM phase 180 deg",
+        clock_rate_hz=75_000_000,
+        enable_hw_debug=False,
+        assignments=(
+            ("OPTIMIZATION_MODE", "BALANCED"),
+            ("ALLOW_POWER_UP_DONT_CARE", "ON"),
+            ("OPTIMIZE_POWER_DURING_FITTING", "OFF"),
+            ("OPTIMIZE_POWER_DURING_SYNTHESIS", "OFF"),
+            ("FITTER_EFFORT", '"STANDARD FIT"'),
+            ("QII_AUTO_PACKED_REGISTERS", '"MINIMIZE AREA"'),
+            ("ALM_REGISTER_PACKING_EFFORT", "HIGH"),
+            ("FINAL_PLACEMENT_OPTIMIZATION", "ALWAYS"),
+            ("ENABLE_BENEFICIAL_SKEW_OPTIMIZATION", "ON"),
+            ("PHYSICAL_SYNTHESIS_COMBO_LOGIC", "OFF"),
+            ("PHYSICAL_SYNTHESIS_COMBO_LOGIC_FOR_AREA", "ON"),
+            ("PHYSICAL_SYNTHESIS_REGISTER_RETIMING", "OFF"),
+            ("PHYSICAL_SYNTHESIS_REGISTER_DUPLICATION", "OFF"),
+            ("REMOVE_REDUNDANT_LOGIC_CELLS", "ON"),
+            ("ROUTER_TIMING_OPTIMIZATION_LEVEL", "MAXIMUM"),
+            ("ROUTER_CLOCKING_TOPOLOGY_ANALYSIS", "ON"),
+            ("FITTER_AGGRESSIVE_ROUTABILITY_OPTIMIZATION", "ALWAYS"),
+            ("SEED", "7"),
+        ),
+    ),
     "production": Profile(
         name="production",
-        description="85 MHz clk_sys, 180 degree SDRAM clock, area-aware high-performance fit",
-        pll_summary="85 MHz, SDRAM phase 180 deg",
-        clock_rate_hz=85_000_000,
+        description="90 MHz clk_cpu / 45 MHz clk_soc, 180 deg SDRAM, area-aware high-perf fit, HW debug off",
+        pll_summary="90 / 45 MHz, SDRAM phase 180 deg",
+        clock_rate_hz=90_000_000,
+        enable_hw_debug=False,
         assignments=(
             ("OPTIMIZATION_MODE", '"HIGH PERFORMANCE EFFORT"'),
             ("ALLOW_POWER_UP_DONT_CARE", "ON"),
             ("OPTIMIZE_POWER_DURING_FITTING", "OFF"),
             ("OPTIMIZE_POWER_DURING_SYNTHESIS", "OFF"),
-            ("FITTER_EFFORT", '"AUTO FIT"'),
-            ("QII_AUTO_PACKED_REGISTERS", '"SPARSE AUTO"'),
-            ("ALM_REGISTER_PACKING_EFFORT", "LOW"),
+            ("FITTER_EFFORT", '"STANDARD FIT"'),
+            ("QII_AUTO_PACKED_REGISTERS", '"MINIMIZE AREA"'),
+            ("ALM_REGISTER_PACKING_EFFORT", "HIGH"),
             ("FINAL_PLACEMENT_OPTIMIZATION", "ALWAYS"),
             ("ENABLE_BENEFICIAL_SKEW_OPTIMIZATION", "ON"),
             ("PHYSICAL_SYNTHESIS_COMBO_LOGIC", "ON"),
@@ -93,7 +124,61 @@ PROFILES: dict[str, Profile] = {
             ("ROUTER_TIMING_OPTIMIZATION_LEVEL", "MAXIMUM"),
             ("ROUTER_CLOCKING_TOPOLOGY_ANALYSIS", "ON"),
             ("FITTER_AGGRESSIVE_ROUTABILITY_OPTIMIZATION", "ALWAYS"),
-            ("SEED", "14"),
+            ("SEED", "4"),
+        ),
+    ),
+    "90mhz": Profile(
+        name="90mhz",
+        description="90 MHz clk_cpu / 45 MHz clk_soc, 180 deg SDRAM, area-aware high-perf fit, HW debug off",
+        pll_summary="90 / 45 MHz, SDRAM phase 180 deg",
+        clock_rate_hz=90_000_000,
+        enable_hw_debug=False,
+        assignments=(
+            ("OPTIMIZATION_MODE", '"HIGH PERFORMANCE EFFORT"'),
+            ("ALLOW_POWER_UP_DONT_CARE", "ON"),
+            ("OPTIMIZE_POWER_DURING_FITTING", "OFF"),
+            ("OPTIMIZE_POWER_DURING_SYNTHESIS", "OFF"),
+            ("FITTER_EFFORT", '"STANDARD FIT"'),
+            ("QII_AUTO_PACKED_REGISTERS", '"MINIMIZE AREA"'),
+            ("ALM_REGISTER_PACKING_EFFORT", "HIGH"),
+            ("FINAL_PLACEMENT_OPTIMIZATION", "ALWAYS"),
+            ("ENABLE_BENEFICIAL_SKEW_OPTIMIZATION", "ON"),
+            ("PHYSICAL_SYNTHESIS_COMBO_LOGIC", "ON"),
+            ("PHYSICAL_SYNTHESIS_COMBO_LOGIC_FOR_AREA", "ON"),
+            ("PHYSICAL_SYNTHESIS_REGISTER_RETIMING", "OFF"),
+            ("PHYSICAL_SYNTHESIS_REGISTER_DUPLICATION", "OFF"),
+            ("REMOVE_REDUNDANT_LOGIC_CELLS", "ON"),
+            ("ROUTER_TIMING_OPTIMIZATION_LEVEL", "MAXIMUM"),
+            ("ROUTER_CLOCKING_TOPOLOGY_ANALYSIS", "ON"),
+            ("FITTER_AGGRESSIVE_ROUTABILITY_OPTIMIZATION", "ALWAYS"),
+            ("SEED", "4"),
+        ),
+    ),
+    "95mhz": Profile(
+        name="95mhz",
+        description="95 MHz clk_cpu / 47.5 MHz clk_soc, 180 deg SDRAM, area-aware high-perf fit, HW debug off",
+        pll_summary="95 / 47.5 MHz, SDRAM phase 180 deg",
+        clock_rate_hz=95_000_000,
+        enable_hw_debug=False,
+        assignments=(
+            ("OPTIMIZATION_MODE", '"HIGH PERFORMANCE EFFORT"'),
+            ("ALLOW_POWER_UP_DONT_CARE", "ON"),
+            ("OPTIMIZE_POWER_DURING_FITTING", "OFF"),
+            ("OPTIMIZE_POWER_DURING_SYNTHESIS", "OFF"),
+            ("FITTER_EFFORT", '"STANDARD FIT"'),
+            ("QII_AUTO_PACKED_REGISTERS", '"MINIMIZE AREA"'),
+            ("ALM_REGISTER_PACKING_EFFORT", "HIGH"),
+            ("FINAL_PLACEMENT_OPTIMIZATION", "ALWAYS"),
+            ("ENABLE_BENEFICIAL_SKEW_OPTIMIZATION", "ON"),
+            ("PHYSICAL_SYNTHESIS_COMBO_LOGIC", "ON"),
+            ("PHYSICAL_SYNTHESIS_COMBO_LOGIC_FOR_AREA", "ON"),
+            ("PHYSICAL_SYNTHESIS_REGISTER_RETIMING", "OFF"),
+            ("PHYSICAL_SYNTHESIS_REGISTER_DUPLICATION", "OFF"),
+            ("REMOVE_REDUNDANT_LOGIC_CELLS", "ON"),
+            ("ROUTER_TIMING_OPTIMIZATION_LEVEL", "MAXIMUM"),
+            ("ROUTER_CLOCKING_TOPOLOGY_ANALYSIS", "ON"),
+            ("FITTER_AGGRESSIVE_ROUTABILITY_OPTIMIZATION", "ALWAYS"),
+            ("SEED", "7"),
         ),
     ),
 }
@@ -183,6 +268,17 @@ def apply_top_clock_rate(profile: Profile, dry_run: bool) -> None:
     if count != 1:
         raise SystemExit(f"Expected exactly one CLOCK_RATE_HZ localparam in {TOP.name}")
 
+    hw_val = "1'b1" if profile.enable_hw_debug else "1'b0"
+    updated, hw_count = re.subn(
+        r"^(`else\nlocalparam[ \t]+bit[ \t]+ENABLE_HW_DEBUG[ \t]*=[ \t]*)1'b[01];[ \t]*$",
+        rf"\g<1>{hw_val};",
+        updated,
+        count=1,
+        flags=re.MULTILINE,
+    )
+    if hw_count != 1:
+        raise SystemExit(f"Expected default ENABLE_HW_DEBUG localparam in {TOP.name}")
+
     if dry_run:
         if updated != text:
             print(f"Would update {TOP.relative_to(PROJECT_DIR)}")
@@ -215,12 +311,23 @@ def profile_mismatches(profile: Profile, project_dir: Path = PROJECT_DIR) -> lis
         if not filecmp.cmp(project_dir / "profiles" / profile.name / rel, project_dir / rel,
                            shallow=False):
             problems.append(f"{rel}: not the {profile.name} PLL ({profile.pll_summary})")
+    top_text = (project_dir / TOP.name).read_text()
     match = re.search(r"^localparam[ \t]+CLOCK_RATE_HZ[ \t]*=[ \t]*([0-9_]+);",
-                      (project_dir / TOP.name).read_text(), re.MULTILINE)
+                      top_text, re.MULTILINE)
     rate = int(match.group(1).replace("_", "")) if match else None
     if rate != profile.clock_rate_hz:
         problems.append(f"{TOP.name}: CLOCK_RATE_HZ is {rate}, the {profile.name} profile "
                         f"needs {format_clock_rate(profile.clock_rate_hz)}")
+    hw_match = re.search(
+        r"^`else\nlocalparam[ \t]+bit[ \t]+ENABLE_HW_DEBUG[ \t]*=[ \t]*(1'b[01]);",
+        top_text,
+        re.MULTILINE,
+    )
+    want_hw = "1'b1" if profile.enable_hw_debug else "1'b0"
+    got_hw = hw_match.group(1) if hw_match else None
+    if got_hw != want_hw:
+        problems.append(f"{TOP.name}: ENABLE_HW_DEBUG is {got_hw}, the {profile.name} profile "
+                        f"needs {want_hw}")
     return problems
 
 
