@@ -12,7 +12,7 @@
 // allowing all already-exposed or in-flight bursts (and any active hps_ext
 // mgmt transfer) to finish cleanly. While !run (cold/OSD reset, ioctl download,
 // or BIOS boot copy), clk_cpu_ce and mem_gate_allow are forced high.
-(* altera_attribute = "-name OPTIMIZATION_TECHNIQUE AREA; -name QII_AUTO_PACKED_REGISTERS NORMAL" *)
+(* altera_attribute = "-name OPTIMIZATION_TECHNIQUE AREA" *)
 module z486_hw_debug #(
     parameter bit     ENABLE_HW_DEBUG  = 1'b1,
     parameter integer TRACE_LOG2_DEPTH = 9,

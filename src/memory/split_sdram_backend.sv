@@ -238,23 +238,19 @@ end else begin : gen_l2
     wire victim_way = !rd_t0_r[L2_TAG_BITS] ? 1'b0 :
                       !rd_t1_r[L2_TAG_BITS] ? 1'b1 : rd_lru_r;
 
-    wire [31:0] wr_old_w0 = rd_d0_r[{req_word, 5'd0} +: 32];
-    wire [31:0] wr_old_w1 = rd_d1_r[{req_word, 5'd0} +: 32];
-    wire [31:0] wr_m_w0   = merge32(wr_old_w0, req_din_r, req_be_r);
-    wire [31:0] wr_m_w1   = merge32(wr_old_w1, req_din_r, req_be_r);
+    // Single shared write-patch line & M10K write bus across mutually-exclusive ways 0 & 1 (-125 ALMs!)
+    wire [127:0] wr_base_line = hit0 ? rd_d0_r : rd_d1_r;
+    wire [31:0]  wr_old_w     = wr_base_line[{req_word, 5'd0} +: 32];
+    wire [31:0]  wr_m_w       = merge32(wr_old_w, req_din_r, req_be_r);
 
-    logic [127:0] wr_line0, wr_line1;
+    logic [127:0] wr_line;
     always_comb begin
-        wr_line0 = rd_d0_r;
-        wr_line0[{req_word, 5'd0} +: 32] = wr_m_w0;
-        wr_line1 = rd_d1_r;
-        wr_line1[{req_word, 5'd0} +: 32] = wr_m_w1;
+        wr_line = wr_base_line;
+        wr_line[{req_word, 5'd0} +: 32] = wr_m_w;
     end
 
     // Accept CPU request in L2_IDLE (only when no pending DMA snoop clear and SDRAM command slot free)
     wire accept_l2_req    = (l2_state == L2_IDLE) && mem0_valid && !snoop_pend_r && (!sd_v_r || sd_ready0);
-    // 0-wait combinational miss launch uses ONLY local FFs (req_addr_r/req_wrap_r), never mem0_addr!
-    wire comb_miss_launch = (l2_state == L2_RD_TAG) && !l2_rd_hit;
 
     // Single-process M10K write controls
     wire fill_done_now    = (l2_state == L2_FILL) && sd_resp_valid0 && (fill_cnt_r == 2'd3);
@@ -275,8 +271,7 @@ end else begin : gen_l2
     wire wr_patch_w1 = (l2_state == L2_WR_UPD) && hit1 && !snoop_blocks_rd;
     wire d_w0_we     = (fill_install_now && !fill_way_r) || wr_patch_w0;
     wire d_w1_we     = (fill_install_now &&  fill_way_r) || wr_patch_w1;
-    wire [127:0] d_wdata0 = fill_install_now ? fill_line_next : wr_line0;
-    wire [127:0] d_wdata1 = fill_install_now ? fill_line_next : wr_line1;
+    wire [127:0] d_wdata = fill_install_now ? fill_line_next : wr_line;
 
     wire lru_we   = (l2_state == L2_INIT) ||
                     ((l2_state == L2_RD_TAG) && l2_rd_hit) ||
@@ -299,8 +294,8 @@ end else begin : gen_l2
 
         if (tag_w0_we) tag_w0[tag_waddr] <= tag_wdata;
         if (tag_w1_we) tag_w1[tag_waddr] <= tag_wdata;
-        if (d_w0_we)   data_w0[req_set]  <= d_wdata0;
-        if (d_w1_we)   data_w1[req_set]  <= d_wdata1;
+        if (d_w0_we)   data_w0[req_set]  <= d_wdata;
+        if (d_w1_we)   data_w1[req_set]  <= d_wdata;
         if (lru_we)    lru_mem[lru_waddr]<= lru_wdata;
     end
 
@@ -443,14 +438,14 @@ end else begin : gen_l2
     assign mem0_line_dout       = hit1 ? rd_d1_r : rd_d0_r;
     assign mem0_line_resp_valid = (l2_state == L2_RD_TAG) && l2_rd_hit;
 
-    // Registered write/bypass SDRAM launch + 0-wait local-FF miss launch (keeps ext_addr_r off SDRAM_A!)
-    assign sd_valid0 = (sd_v_r && !sd_ready0) || comb_miss_launch;
-    assign sd_wr0    = comb_miss_launch ? 1'b0       : sd_wr_r;
-    assign sd_addr0  = comb_miss_launch ? req_addr_r : sd_a_r;
+    // Pure registered SDRAM port-0 launch (severs L2 tag M10K from SDRAM_A fast output pin!)
+    assign sd_valid0 = sd_v_r && !sd_ready0;
+    assign sd_wr0    = sd_wr_r;
+    assign sd_addr0  = sd_a_r;
     assign sd_din0   = sd_d_r;
-    assign sd_be0    = comb_miss_launch ? 4'hF       : sd_be_r;
-    assign sd_burst0 = comb_miss_launch ? 4'd4       : sd_bc_r;
-    assign sd_wrap0  = comb_miss_launch ? req_wrap_r : sd_wrap_r;
+    assign sd_be0    = sd_be_r;
+    assign sd_burst0 = sd_bc_r;
+    assign sd_wrap0  = sd_wrap_r;
 end
 endgenerate
 

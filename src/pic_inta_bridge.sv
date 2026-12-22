@@ -13,6 +13,7 @@
 module pic_inta_bridge (
     input              clk,
     input              reset_n,
+    input              soc_ph,                 // 1 on clk cycles ending at a clk_soc rising edge (1'b1 if 1:1)
 
     // PIC interface
     input              pic_interrupt_do,       // PIC has pending interrupt
@@ -43,8 +44,9 @@ always @(posedge clk) begin
         cpu_inta_din <= 32'h0;
         inta_responded <= 1'b0;
     end else begin
-        // Default: deassert one-cycle signals
-        pic_interrupt_done <= 1'b0;
+        // Hold pic_interrupt_done until a clk_soc rising edge (soc_ph) sees it once.
+        if (soc_ph)
+            pic_interrupt_done <= 1'b0;
         cpu_inta_ready <= 1'b0;
 
         // Forward PIC interrupt request to CPU

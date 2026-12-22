@@ -3,6 +3,7 @@
 module tb_main_memory_svga #(parameter ENABLE_SHARED_MAILBOX = 0);
     logic clk = 0;
     logic reset = 1;
+    logic soc_ph = 1;
     always #5 clk = ~clk;
 
     logic [31:0] cpu_addr = 0;
@@ -17,6 +18,8 @@ module tb_main_memory_svga #(parameter ENABLE_SHARED_MAILBOX = 0);
     logic cpu_ready;
     logic cpu_valid = 0;
     logic cpu_write = 0;
+    logic cpu_vga_io_wr = 0;
+    logic cpu_vga_io_ready;
     logic [1:0] ram_size = 0;
     logic [31:0] mem_addr;
     logic [31:0] mem_din;
@@ -36,6 +39,7 @@ module tb_main_memory_svga #(parameter ENABLE_SHARED_MAILBOX = 0);
     logic [2:0] vga_memmode = 3'b100;
     logic vga_read;
     logic vga_write;
+    logic vga_pio_write;
     logic vga_write_dword;
     logic [31:0] vga_writedata_dword;
     logic vga_dword_write_ok = 1'b0;
@@ -327,6 +331,88 @@ module tb_main_memory_svga #(parameter ENABLE_SHARED_MAILBOX = 0);
         fb_read_under_busy(2, 32'h000A_0000);
         fb_read_under_busy(7, 32'h000A_0000);
         $display("PASS: FB_READ holds the DDR3 read until it is accepted (busy 1/2/7 cycles)");
+
+        // ------------------------------------------------------------------
+        // 2:1 split clk_cpu/clk_soc legacy VGA read & write verification:
+        // vga_read/vga_write are sampled on soc_ph == 1 edges only.
+        // ------------------------------------------------------------------
+        begin
+            logic [7:0] vga_mem [0:15];
+            integer     wr_seen, rd_seen;
+            for (integer i = 0; i < 16; i++) vga_mem[i] = 8'hA0 + i[7:0];
+            wr_seen = 0;
+            rd_seen = 0;
+
+            @(negedge clk);
+            vga_fb_en = 0;
+            vga_memmode = 3'b100; // A0000..BFFFF legacy VGA window
+            vga_dword_write_ok = 0;
+            soc_ph = 0;
+
+            fork
+                begin : soc_clock_gen
+                    repeat (80) begin
+                        @(negedge clk);
+                        soc_ph = ~soc_ph;
+                    end
+                    soc_ph = 1;
+                end
+                begin : vga_slave_model
+                    repeat (80) begin
+                        @(posedge clk);
+                        if (soc_ph) begin
+                            logic [3:0] a;
+                            logic [7:0] wd;
+                            logic w, r;
+                            a = vga_address[3:0];
+                            wd = vga_writedata;
+                            w = vga_write;
+                            r = vga_read;
+                            #1;
+                            if (w) begin
+                                vga_mem[a] = wd;
+                                wr_seen = wr_seen + 1;
+                            end
+                            if (r) begin
+                                vga_readdata = vga_mem[a];
+                                rd_seen = rd_seen + 1;
+                            end
+                        end
+                    end
+                end
+                begin : cpu_driver
+                    // Posted 32-bit write to legacy VGA at A0004 (4 bytes)
+                    @(negedge clk);
+                    cpu_addr = 32'h000A_0004;
+                    cpu_be = 4'hF;
+                    cpu_din = 32'h4433_2211;
+                    cpu_write = 1;
+                    cpu_valid = 1;
+                    cpu_burstcount = 1;
+                    do @(negedge clk); while (!cpu_ready);
+                    cpu_valid = 0;
+                    // Read back the same dword (must drain posted write first)
+                    @(negedge clk);
+                    cpu_addr = 32'h000A_0004;
+                    cpu_be = 4'hF;
+                    cpu_write = 0;
+                    cpu_valid = 1;
+                    do @(negedge clk); while (!cpu_ready);
+                    cpu_valid = 0;
+                    do begin
+                        @(posedge clk);
+                        #1;
+                    end while (!cpu_resp_valid);
+                    if (cpu_dout !== 32'h4433_2211)
+                        $fatal(1, "2:1 soc_ph legacy VGA readback mismatch: got %08x expected 44332211", cpu_dout);
+                end
+            join
+            if (wr_seen != 4 || rd_seen != 4)
+                $fatal(1, "2:1 soc_ph legacy VGA strobe count mismatch: wr=%0d rd=%0d (expected 4, 4)", wr_seen, rd_seen);
+            vga_fb_en = 1;
+            vga_memmode = 3'b100;
+            $display("PASS: 2:1 soc_ph legacy VGA write/read samples each byte exactly once");
+        end
 
         if (ENABLE_SHARED_MAILBOX) begin
             for (integer i = 0; i < 1024; i++) shared_mem[i] = 0;
