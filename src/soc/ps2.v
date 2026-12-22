@@ -27,7 +27,7 @@
 // PS/2 Controller Module - Implements 8042/8255 compatible PS/2 keyboard and mouse controller
 // This module interfaces with PS/2 keyboard and mouse devices and provides register-based
 // access for CPU communication, handling the PS/2 protocol and scan code translation
-(* altera_attribute = "-name OPTIMIZATION_TECHNIQUE AREA; -name QII_AUTO_PACKED_REGISTERS NORMAL" *)
+(* altera_attribute = "-name OPTIMIZATION_TECHNIQUE AREA" *)
 module ps2
 (
 	// System interface
@@ -99,7 +99,7 @@ wire [7:0] io_readdata_next =
     (io_read_valid && io_address[2:0] == 3'd4)? {    // Status register (0x64)
         status_keyboardparityerror,  // Bit 7: Parity error
         status_timeout,              // Bit 6: Timeout error
-        ~(mouse_fifo_empty),         // Bit 5: Mouse output buffer full
+        status_mousebufferfull,      // Bit 5: Mouse output buffer full (matches port 0x60 owner)
         1'b1,                        // Bit 4: Keyboard inhibit (always 1)
         status_lastcommand,          // Bit 3: Last write was command (1) or data (0)
         status_system,               // Bit 2: System flag
@@ -512,16 +512,16 @@ end
 
 wire keyb_timeout_reset = keyb_timeout == 26'd1;  // Timeout occurred
 
-// Keyboard timer for protocol timing
-reg [12:0] keyb_timer;
+// Keyboard timer for protocol timing (>=100 us inhibit even at 85 MHz)
+reg [13:0] keyb_timer;
 always @(posedge clk) begin
-    if(rst_n == 1'b0)                           keyb_timer <= 13'd0;
-    else if(keyb_timeout_reset)                 keyb_timer <= 13'd0;
+    if(rst_n == 1'b0)                           keyb_timer <= 14'd0;
+    else if(keyb_timeout_reset)                 keyb_timer <= 14'd0;
 
-    else if(keyb_state == PS2_SEND_INHIBIT)     keyb_timer <= 13'd8191;  // ~164us @ 50MHz
-    else if(keyb_state == PS2_WAIT_START)       keyb_timer <= 13'd8191;
+    else if(keyb_state == PS2_SEND_INHIBIT)     keyb_timer <= 14'd10239;  // ~120us @ 85MHz
+    else if(keyb_state == PS2_WAIT_START)       keyb_timer <= 14'd10239;
 
-    else if(keyb_timer > 13'd0)                 keyb_timer <= keyb_timer - 13'd1;
+    else if(keyb_timer > 14'd0)                 keyb_timer <= keyb_timer - 14'd1;
 end
 
 // Keyboard bit counter for serial communication
@@ -649,17 +649,17 @@ always @(posedge clk) begin
     // Buffer full - wait before processing
     else if(keyb_state == PS2_IDLE && (keyb_fifo_counter >= 7'd60 || disable_keyboard))                                                                     keyb_state <= PS2_WAIT_START;
     else if(keyb_state == PS2_WAIT_START)                                                                                                                   keyb_state <= PS2_WAIT;
-    else if(keyb_state == PS2_WAIT && keyb_timer == 13'd1 && status_inputbufferfull && ~(input_write_done) && ~(input_for_mouse) && ~(disable_keyboard))    keyb_state <= PS2_SEND_INHIBIT;
-    else if(keyb_state == PS2_WAIT && keyb_timer == 13'd1 && (keyb_fifo_counter >= 7'd60 || disable_keyboard))                                              keyb_state <= PS2_WAIT_START;
-    else if(keyb_state == PS2_WAIT && keyb_timer == 13'd1)                                                                                                  keyb_state <= PS2_WAIT_FINISH;
+    else if(keyb_state == PS2_WAIT && keyb_timer == 14'd1 && status_inputbufferfull && ~(input_write_done) && ~(input_for_mouse) && ~(disable_keyboard))    keyb_state <= PS2_SEND_INHIBIT;
+    else if(keyb_state == PS2_WAIT && keyb_timer == 14'd1 && (keyb_fifo_counter >= 7'd60 || disable_keyboard))                                              keyb_state <= PS2_WAIT_START;
+    else if(keyb_state == PS2_WAIT && keyb_timer == 14'd1)                                                                                                  keyb_state <= PS2_WAIT_FINISH;
     else if(keyb_state == PS2_WAIT_FINISH)                                                                                                                  keyb_state <= PS2_IDLE;
 
     // Send sequence
     else if(keyb_state == PS2_IDLE && status_inputbufferfull && ~(input_write_done) && ~(input_for_mouse))  keyb_state <= PS2_SEND_INHIBIT;
     else if(keyb_state == PS2_SEND_INHIBIT)                                                                 keyb_state <= PS2_SEND_INHIBIT_WAIT;
-    else if(keyb_state == PS2_SEND_INHIBIT_WAIT && keyb_timer == 13'd8)                                     keyb_state <= PS2_SEND_DATA_LOW;
+    else if(keyb_state == PS2_SEND_INHIBIT_WAIT && keyb_timer == 14'd8)                                     keyb_state <= PS2_SEND_DATA_LOW;
     else if(keyb_state == PS2_SEND_DATA_LOW)                                                                keyb_state <= PS2_SEND_INHIBIT_WAIT;
-    else if(keyb_state == PS2_SEND_INHIBIT_WAIT && keyb_timer == 13'd1)                                     keyb_state <= PS2_SEND_CLOCK_RELEASE;
+    else if(keyb_state == PS2_SEND_INHIBIT_WAIT && keyb_timer == 14'd1)                                     keyb_state <= PS2_SEND_CLOCK_RELEASE;
     else if(keyb_state == PS2_SEND_CLOCK_RELEASE)                                                           keyb_state <= PS2_SEND_BITS;
     else if(keyb_state == PS2_SEND_BITS && ps2_kb_write_shift && keyb_bit_counter == 4'd9)                  keyb_state <= PS2_SEND_WAIT_FOR_ACK;
     else if(keyb_state == PS2_SEND_WAIT_FOR_ACK && was_ps2_kbclk && keyb_kbdat == 1'b0)                     keyb_state <= PS2_SEND_WAIT_FOR_IDLE;
@@ -802,15 +802,15 @@ end
 
 wire mouse_timeout_reset = mouse_timeout == 26'd1;
 
-// Mouse timer for protocol timing
-reg [12:0] mouse_timer;
+// Mouse timer for protocol timing (>=100 us inhibit even at 85 MHz)
+reg [13:0] mouse_timer;
 always @(posedge clk) begin
-    if(rst_n == 1'b0)                           mouse_timer <= 13'd0;
-    else if(mouse_timeout_reset)                mouse_timer <= 13'd0;
-    else if(mouse_state == PS2_SEND_INHIBIT)    mouse_timer <= 13'd8191;
-    else if(mouse_state == PS2_WAIT_START)      mouse_timer <= 13'd8191;
+    if(rst_n == 1'b0)                           mouse_timer <= 14'd0;
+    else if(mouse_timeout_reset)                mouse_timer <= 14'd0;
+    else if(mouse_state == PS2_SEND_INHIBIT)    mouse_timer <= 14'd10239;
+    else if(mouse_state == PS2_WAIT_START)      mouse_timer <= 14'd10239;
 
-    else if(mouse_timer > 13'd0)                mouse_timer <= mouse_timer - 13'd1;
+    else if(mouse_timer > 14'd0)                mouse_timer <= mouse_timer - 14'd1;
 end
 
 // Mouse bit counter
@@ -867,17 +867,17 @@ always @(posedge clk) begin
     // Buffer full - wait before processing
     else if(mouse_state == PS2_IDLE && (mouse_fifo_counter >= 7'd60 || disable_mouse))                                                                  mouse_state <= PS2_WAIT_START;
     else if(mouse_state == PS2_WAIT_START)                                                                                                              mouse_state <= PS2_WAIT;
-    else if(mouse_state == PS2_WAIT && mouse_timer == 13'd1 && status_inputbufferfull && ~(input_write_done) && input_for_mouse && ~(disable_mouse))    mouse_state <= PS2_SEND_INHIBIT;
-    else if(mouse_state == PS2_WAIT && mouse_timer == 13'd1 && (mouse_fifo_counter >= 7'd60 || disable_mouse))                                          mouse_state <= PS2_WAIT_START;
-    else if(mouse_state == PS2_WAIT && mouse_timer == 13'd1)                                                                                            mouse_state <= PS2_WAIT_FINISH;
+    else if(mouse_state == PS2_WAIT && mouse_timer == 14'd1 && status_inputbufferfull && ~(input_write_done) && input_for_mouse && ~(disable_mouse))    mouse_state <= PS2_SEND_INHIBIT;
+    else if(mouse_state == PS2_WAIT && mouse_timer == 14'd1 && (mouse_fifo_counter >= 7'd60 || disable_mouse))                                          mouse_state <= PS2_WAIT_START;
+    else if(mouse_state == PS2_WAIT && mouse_timer == 14'd1)                                                                                            mouse_state <= PS2_WAIT_FINISH;
     else if(mouse_state == PS2_WAIT_FINISH)                                                                                                             mouse_state <= PS2_IDLE;
 
     // Send sequence
     else if(mouse_state == PS2_IDLE && status_inputbufferfull && ~(input_write_done) && input_for_mouse)    mouse_state <= PS2_SEND_INHIBIT;
     else if(mouse_state == PS2_SEND_INHIBIT)                                                                mouse_state <= PS2_SEND_INHIBIT_WAIT;
-    else if(mouse_state == PS2_SEND_INHIBIT_WAIT && mouse_timer == 13'd8)                                   mouse_state <= PS2_SEND_DATA_LOW;
+    else if(mouse_state == PS2_SEND_INHIBIT_WAIT && mouse_timer == 14'd8)                                   mouse_state <= PS2_SEND_DATA_LOW;
     else if(mouse_state == PS2_SEND_DATA_LOW)                                                               mouse_state <= PS2_SEND_INHIBIT_WAIT;
-    else if(mouse_state == PS2_SEND_INHIBIT_WAIT && mouse_timer == 13'd1)                                   mouse_state <= PS2_SEND_CLOCK_RELEASE;
+    else if(mouse_state == PS2_SEND_INHIBIT_WAIT && mouse_timer == 14'd1)                                   mouse_state <= PS2_SEND_CLOCK_RELEASE;
     else if(mouse_state == PS2_SEND_CLOCK_RELEASE)                                                          mouse_state <= PS2_SEND_BITS;
     else if(mouse_state == PS2_SEND_BITS && ps2_mouse_write_shift && mouse_bit_counter == 4'd9)             mouse_state <= PS2_SEND_WAIT_FOR_ACK;
     else if(mouse_state == PS2_SEND_WAIT_FOR_ACK && was_ps2_mouseclk && mouse_mousedat == 1'b0)             mouse_state <= PS2_SEND_WAIT_FOR_IDLE;

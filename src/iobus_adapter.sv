@@ -99,12 +99,15 @@ localparam integer OPL_EXTRA_CLKS = (OPL_CYCLE_CLKS > 2) ? OPL_CYCLE_CLKS - 2 : 
 localparam integer OPL_WAIT_BITS = (OPL_EXTRA_CLKS > 0) ? $clog2(OPL_EXTRA_CLKS + 1) : 1;
 reg [OPL_WAIT_BITS-1:0] opl_wait;
 
-// Match all FM port aliases in sound.v (including the shared CMS ports).
-function automatic is_opl_port(input [15:0] port_addr);
+// Match 8-bit ISA ports that software times with tight CPU polling loops:
+//   0x388-0x38B: AdLib / OPL3
+//   0x220-0x22F: Sound Blaster (OPL/CMS/Mixer/DSP reset, read, write-status, IRQ ack)
+//   0x201:       PC Gameport / Joystick (prevents ~10x polling overflow in Timed mode)
+function automatic is_isa_paced_port(input [15:0] port_addr);
     begin
-        is_opl_port = (port_addr[15:2] == (16'h0388 >> 2)) ||
-                      (port_addr[15:2] == (16'h0220 >> 2)) ||
-                      (port_addr[15:1] == (16'h0228 >> 1));
+        is_isa_paced_port = (port_addr[15:2] == (16'h0388 >> 2)) ||
+                            (port_addr[15:4] == (16'h0220 >> 4)) ||
+                            (port_addr       ==  16'h0201);
     end
 endfunction
 
@@ -204,7 +207,7 @@ always @(posedge clk) begin
             // ================================================================
             S_ISSUE0: begin
                 if (active_be[0]) begin
-                    opl_wait <= is_opl_port(byte_addr[15:0]) ? OPL_EXTRA_CLKS[OPL_WAIT_BITS-1:0] : {OPL_WAIT_BITS{1'b0}};
+                    opl_wait <= is_isa_paced_port(byte_addr[15:0]) ? OPL_EXTRA_CLKS[OPL_WAIT_BITS-1:0] : {OPL_WAIT_BITS{1'b0}};
                     if (is_read)
                         io_read <= 1'b1;
                     else begin
@@ -263,7 +266,7 @@ always @(posedge clk) begin
             // ================================================================
             S_ISSUE1: begin
                 if (active_be[1]) begin
-                    opl_wait <= is_opl_port(byte_addr[15:0] + 16'd1) ? OPL_EXTRA_CLKS[OPL_WAIT_BITS-1:0] : {OPL_WAIT_BITS{1'b0}};
+                    opl_wait <= is_isa_paced_port(byte_addr[15:0] + 16'd1) ? OPL_EXTRA_CLKS[OPL_WAIT_BITS-1:0] : {OPL_WAIT_BITS{1'b0}};
                     if (is_read)
                         io_read <= 1'b1;
                     else begin
@@ -316,7 +319,7 @@ always @(posedge clk) begin
             // ================================================================
             S_ISSUE2: begin
                 if (active_be[2]) begin
-                    opl_wait <= is_opl_port(byte_addr[15:0] + 16'd2) ? OPL_EXTRA_CLKS[OPL_WAIT_BITS-1:0] : {OPL_WAIT_BITS{1'b0}};
+                    opl_wait <= is_isa_paced_port(byte_addr[15:0] + 16'd2) ? OPL_EXTRA_CLKS[OPL_WAIT_BITS-1:0] : {OPL_WAIT_BITS{1'b0}};
                     if (is_read)
                         io_read <= 1'b1;
                     else begin
@@ -363,7 +366,7 @@ always @(posedge clk) begin
             // ================================================================
             S_ISSUE3: begin
                 if (active_be[3]) begin
-                    opl_wait <= is_opl_port(byte_addr[15:0] + 16'd3) ? OPL_EXTRA_CLKS[OPL_WAIT_BITS-1:0] : {OPL_WAIT_BITS{1'b0}};
+                    opl_wait <= is_isa_paced_port(byte_addr[15:0] + 16'd3) ? OPL_EXTRA_CLKS[OPL_WAIT_BITS-1:0] : {OPL_WAIT_BITS{1'b0}};
                     if (is_read)
                         io_read <= 1'b1;
                     else begin

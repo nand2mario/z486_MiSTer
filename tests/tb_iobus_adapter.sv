@@ -62,6 +62,27 @@ module tb_iobus_adapter;
         previous_write <= io_write;
     end
 
+    task automatic measure_io_read(input [15:0] port, output integer cycles);
+        integer c;
+        begin
+            @(negedge clk);
+            cpu_addr  = {16'h0, port[15:2]};
+            cpu_be    = 4'b0001 << port[1:0];
+            cpu_io_rd = 1'b1;
+            c = 0;
+            do begin
+                @(posedge clk);
+                c = c + 1;
+            end while (!cpu_io_ready);
+            @(negedge clk);
+            cpu_io_rd = 1'b0;
+            repeat (2) @(posedge clk);
+            cycles = c;
+        end
+    endtask
+
+    integer c_unpaced, c_joy, c_sbdsp;
+
     initial begin
         repeat (4) @(posedge clk);
         reset_n = 1'b1;
@@ -78,7 +99,20 @@ module tb_iobus_adapter;
 
         if (write_count != 2)
             $fatal(1, "expected two byte-write pulses, got %0d", write_count);
-        $display("iobus_adapter wide-write pulse test passed");
+
+        // Unpaced port (0x80) vs ISA-paced gameport (0x201) and SB DSP status (0x22C)
+        measure_io_read(16'h0080, c_unpaced);
+        measure_io_read(16'h0201, c_joy);
+        measure_io_read(16'h022C, c_sbdsp);
+        if (c_unpaced > 6)
+            $fatal(1, "unpaced port 0x80 took too long: %0d cycles", c_unpaced);
+        if (c_joy < 50)
+            $fatal(1, "gameport 0x201 was not ISA-paced: %0d cycles", c_joy);
+        if (c_sbdsp < 50)
+            $fatal(1, "SB DSP 0x22C was not ISA-paced: %0d cycles", c_sbdsp);
+
+        $display("iobus_adapter test passed (0x80=%0dc, 0x201=%0dc, 0x22C=%0dc)",
+                 c_unpaced, c_joy, c_sbdsp);
         $finish;
     end
 endmodule

@@ -26,7 +26,7 @@
  * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
-(* altera_attribute = "-name OPTIMIZATION_TECHNIQUE AREA; -name QII_AUTO_PACKED_REGISTERS NORMAL" *)
+(* altera_attribute = "-name OPTIMIZATION_TECHNIQUE AREA" *)
 module sound_dsp
 (
 	input             clk,
@@ -99,10 +99,12 @@ always @(posedge clk) begin
 	else if(cmd_midi_uart)      midi_uart_mode <= 1'b1;
 end
 
+// Do not gate reset_reg by ~highspeed_mode: a real DSP reset latch keeps bit 0
+// when aborting a high-speed block (write 1 then 0 to 2x6h -> returns 0xAA).
 reg reset_reg;
 always @(posedge clk) begin
-	if(!rst_n)                                                      reset_reg <= 1'b0;
-	else if(io_write && io_address == 4'h6 && ~(highspeed_mode))    reset_reg <= io_writedata[0];
+	if(!rst_n)                               reset_reg <= 1'b0;
+	else if(io_write && io_address == 4'h6)  reset_reg <= io_writedata[0];
 end
 
 wire highspeed_reset = io_write && io_address == 4'h6 &&  highspeed_mode;
@@ -493,16 +495,15 @@ always @(posedge clk) begin
 end
 
 // timeout for some games
-reg trg_irq8;
+reg       trg_irq8;
+reg [7:0] trg_irq8_cnt;
 always @(posedge clk) begin
-	reg [7:0] cnt;
-	
-	trg_irq8 <= &cnt;
-	if(cnt) cnt <= cnt + 1'd1;
+	trg_irq8 <= &trg_irq8_cnt;
+	if(trg_irq8_cnt) trg_irq8_cnt <= trg_irq8_cnt + 1'd1;
 
-	if(!rst_n || sw_reset)                               cnt <= 8'b0;
-	else if(cmd_trigger_irq8)                            cnt <= 8'b1;
-	else if(io_read_valid && io_address == 4'hE && irq8) cnt <= 8'b0;
+	if(!rst_n || sw_reset)                               trg_irq8_cnt <= 8'b0;
+	else if(cmd_trigger_irq8)                            trg_irq8_cnt <= 8'b1;
+	else if(io_read_valid && io_address == 4'hE && irq8) trg_irq8_cnt <= 8'b0;
 end
 
 always @(posedge clk) begin
