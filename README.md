@@ -4,11 +4,11 @@ z486_MiSTer is a PC core for MiSTer built around the
 [z486 CPU](https://github.com/nand2mario/z486), an 80486-class pipelined FPGA
 CPU written in SystemVerilog with integrated x87 floating-point support.
 
-At 85 MHz on the DE10-Nano, the `20261211` release runs the maximum-detail
-DOOM timedemo at **42.4 FPS**, 3DBench at **86.2 FPS**, PC Player Benchmark at
-**20.7 FPS**, Quake at **11.7 FPS**, and Norton SysInfo at **236.7** — roughly
-486DX4-100 to Am5x86-133 class across DOS, Windows 3.11, Windows 95, and
-Windows NT 4.0.
+At 90 MHz (45 MHz SoC bus) on the DE10-Nano, the `20261222` release runs the
+maximum-detail DOOM timedemo at **48.6 FPS**, 3DBench at **106.2 FPS**, PC
+Player Benchmark at **23.5 FPS**, Quake at **16.8 FPS**, and Norton SysInfo at
+**325.6** — early Pentium-75/90 class across DOS, Windows 3.11, Windows 95,
+and Windows NT 4.0.
 
 The core uses MiSTer SDRAM for system memory and supports 16, 32, 64, or 128 MB
 configurations. Video hardware provides VGA and ET4000-compatible SVGA modes.
