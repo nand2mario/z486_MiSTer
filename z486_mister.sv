@@ -436,6 +436,15 @@ wire [31:0] uart_speed;
 wire        debug_uart_tx;
 wire        debug_uart_busy;
 wire        mpu_uart_tx;
+
+// The MiSTer's serial line by the UART mode of the MiSTer menu (the core gets 0 none, 1 PPP /
+// modem / UDP, 2 console, 3 MIDI, 6 SNI): COM1 for 1 and 2, the MPU-401's MIDI output from 3 up
+// (as ao486), z486's debug stream when no mode is set. P2i Lab, 2026-11-30.
+wire        uart_midi_mode = (uart_mode >= 8'd3);
+wire        uart_com1_mode = (uart_mode == 8'd1) || (uart_mode == 8'd2);
+wire        com1_tx, com1_rts_n, com1_dtr_n;
+reg         com1_turbo;
+always @(posedge clk_sys) com1_turbo <= (uart_speed > 32'd115200);
 reg   [7:0] debug_uart_data;
 reg         debug_uart_wr;
 reg   [7:0] debug_uart_fifo [0:255];
@@ -932,6 +941,14 @@ system #(
 	.dbg_uart_byte       (core_dbg_uart_byte),
 	.dbg_uart_we         (core_dbg_uart_we),
    .mpu_uart_tx         (mpu_uart_tx),
+	.com1_rx             (uart_com1_mode ? UART_RXD : 1'b1),
+	.com1_tx             (com1_tx),
+	.com1_cts_n          (uart_com1_mode ? UART_CTS : 1'b1),
+	.com1_dsr_n          (uart_com1_mode ? UART_DSR : 1'b1),
+	.com1_dcd_n          (uart_com1_mode ? UART_DSR : 1'b1),
+	.com1_rts_n          (com1_rts_n),
+	.com1_dtr_n          (com1_dtr_n),
+	.com1_turbo          (com1_turbo),
 	.dbg_sd_avm_address  (),
 	.dbg_sd_avm_writedata(),
 	.dbg_sd_avm_write    (),
@@ -1376,11 +1393,9 @@ assign SD_CS         = 1'bz;
 assign DDRAM_CLK     = clk_sys;
 assign SDRAM_CLK     = clk_sdram;
 
-wire uart_midi_mode = (uart_mode != 8'd0);
-
-assign UART_RTS      = 1'b0;
-assign UART_TXD      = uart_midi_mode ? mpu_uart_tx : debug_uart_tx;
-assign UART_DTR      = 1'b0;
+assign UART_RTS      = uart_com1_mode & com1_rts_n;
+assign UART_TXD      = uart_midi_mode ? mpu_uart_tx : uart_com1_mode ? com1_tx : debug_uart_tx;
+assign UART_DTR      = uart_com1_mode & com1_dtr_n;
 
 wire        mt32_reset    = status[84] | reset_sync_r[2] | core_soft_reset_req;
 wire        mt32_disable  = status[85];
