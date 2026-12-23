@@ -1870,10 +1870,10 @@ uart_tx_V2 mpu_uart_tx_i
 defparam mpu_uart_tx_i.clk_freq  = SOC_FREQ;
 defparam mpu_uart_tx_i.uart_freq = 31250;
 
-uart16550 #(.CLK_HZ(SYS_FREQ)) com3
+uart16550 #(.CLK_HZ(SOC_FREQ)) com3
 (
-    .clk          (clk_sys),
-    .reset        (reset),
+    .clk          (clk_soc),
+    .reset        (rst_soc[12]),
     .uart_speed   (uart_speed),
     .io_address   (iobus_address[2:0]),
     .io_read      (iobus_read),
@@ -1900,14 +1900,17 @@ wire  [7:0] nic_ddram_be;
 wire        nic_ddram_rd, nic_ddram_we;
 wire        ne2k_irq;
 
+// The card runs on clk_sys with the DDR port it shares. An I/O bus strobe lasts
+// one clk_soc cycle, so soc_ph lets the card see it once: a data port access
+// must advance the remote DMA address by one word only.
 netbridge_ne2000 ne2k
 (
     .clk            (clk_sys),
     .reset          (reset || !boot_done),
     .enable         (ne2000_mode != 2'd0),
     .io_address     (iobus_address[4:0]),
-    .io_read        (iobus_read),
-    .io_write       (iobus_write),
+    .io_read        (iobus_read && soc_ph),
+    .io_write       (iobus_write && soc_ph),
     .io_cs          (ne2k_cs),
     .io_writedata   (iobus_writedata_byte),
     .io_readdata    (ne2k_readdata),
