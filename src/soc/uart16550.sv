@@ -300,9 +300,18 @@ always_ff @(posedge clk) begin
     end
 end
 
-// Modem lines; internally 1 means asserted.
+// Modem lines; internally 1 means asserted. The pins come from another clock
+// domain: without a synchronizer the edge detector can miss a change, and a guest
+// using hardware flow control then waits for CTS forever.
+logic [3:0] modem_meta = 4'd0;
+logic [3:0] modem_pins = 4'd0;
+always_ff @(posedge clk) begin
+    modem_meta <= {!dcd_n, !ri_n, !dsr_n, !cts_n};
+    modem_pins <= modem_meta;
+end
+
 wire  [3:0] modem_in = mcr[4] ? {mcr[3], mcr[2], mcr[0], mcr[1]}
-                              : {!dcd_n, !ri_n, !dsr_n, !cts_n};
+                              : modem_pins;
 logic [3:0] modem_prev;
 logic [3:0] modem_delta;
 
