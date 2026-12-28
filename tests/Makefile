@@ -24,6 +24,15 @@ $(OBJ_DIR)/Vtb_misterfs_mailbox: tb_main_memory_svga.sv ../src/memory/main_memor
 	$(VERILATOR) --binary --timing -Wno-fatal --Mdir $(OBJ_DIR)/misterfs_mailbox \
 		--top-module tb_main_memory_svga -GENABLE_SHARED_MAILBOX=1 $^ -o ../Vtb_misterfs_mailbox
 
+.PHONY: test-uart
+test-uart: $(OBJ_DIR)/Vtb_uart16550
+	./$(OBJ_DIR)/Vtb_uart16550
+
+test: test-uart
+
+$(OBJ_DIR)/Vtb_uart16550: tb_uart16550.sv ../src/soc/uart16550.sv | $(OBJ_DIR)
+	$(VERILATOR) --binary --timing -Wno-fatal --Mdir $(OBJ_DIR)/uart16550 		--top-module tb_uart16550 $^ -o ../Vtb_uart16550
+
 .PHONY: test-speed
 test-speed: $(OBJ_DIR)/Vtb_cpu_throttle $(OBJ_DIR)/Vtb_sysctl_io
 	./$(OBJ_DIR)/Vtb_cpu_throttle
@@ -151,6 +160,16 @@ $(OBJ_DIR)/Vtb_ddr3_guest_backend: tb_ddr3_guest_backend.sv ../src/memory/ddr3_g
 	$(VERILATOR) --binary --timing -Wno-fatal --Mdir $(OBJ_DIR)/ddr3_guest_backend \
 		--top-module tb_ddr3_guest_backend $^ -o ../Vtb_ddr3_guest_backend
 
+.PHONY: test-netbridge-ddr3-share
+test-netbridge-ddr3-share: $(OBJ_DIR)/Vtb_netbridge_ddr3_share
+	./$(OBJ_DIR)/Vtb_netbridge_ddr3_share
+
+test: test-netbridge-ddr3-share
+
+$(OBJ_DIR)/Vtb_netbridge_ddr3_share: tb_netbridge_ddr3_share.sv ../src/soc/netbridge/netbridge_ddram_arb.sv ../src/memory/ddr3_guest_backend.sv ../src/memory/ddram_sim.sv | $(OBJ_DIR)
+	$(VERILATOR) --binary --timing -Wno-fatal --Mdir $(OBJ_DIR)/netbridge_ddr3_share \
+		--top-module tb_netbridge_ddr3_share $^ -o ../Vtb_netbridge_ddr3_share
+
 .PHONY: test-sound-dsp
 test-sound-dsp: $(OBJ_DIR)/Vtb_sound_dsp
 	./$(OBJ_DIR)/Vtb_sound_dsp
@@ -204,3 +223,12 @@ $(OBJ_DIR)/Vtb_sdram_size: tb_sdram_size.sv ../src/memory/sdram.v | $(OBJ_DIR)
 
 clean:
 	rm -rf $(OBJ_DIR)
+
+.PHONY: test-ne2000
+test-ne2000: $(OBJ_DIR)/Vtb_ne2000
+	./$(OBJ_DIR)/Vtb_ne2000
+
+test: test-ne2000
+
+$(OBJ_DIR)/Vtb_ne2000: tb_ne2000.sv ../src/soc/netbridge/netbridge.sv ../src/soc/netbridge/netbridge_ne2000.sv ../src/soc/netbridge/netbridge_ddram_arb.sv ../src/soc/netbridge/netbridge_dpram.sv | $(OBJ_DIR)
+	$(VERILATOR) --binary --timing -Wno-fatal --Mdir $(OBJ_DIR)/ne2000 		--top-module tb_ne2000 $^ -o ../Vtb_ne2000
