@@ -100,8 +100,15 @@ static std::array<bool, 256> boot_pages_seen{};
 static constexpr uint32_t DDR_SHMEM_BASE = 0x30000000;
 static constexpr size_t DDR_SIZE = 16 * 1024 * 1024;
 static std::vector<uint8_t> ddram_mem(DDR_SIZE);
+// Guest RAM in HPS DDR3 window 0x2800_0000..0x2FFF_FFFF (128 MiB)
+static constexpr uint64_t DDR_GUEST_BASE = 0x28000000ull;
+static constexpr size_t   DDR_GUEST_SIZE = 128 * 1024 * 1024;
+static std::vector<uint8_t> guest_ram_mem(DDR_GUEST_SIZE, 0);
+uint8_t* sim_guest_ram_data() { return guest_ram_mem.data(); }
+size_t   sim_guest_ram_size() { return guest_ram_mem.size(); }
 static bool ddram_resp_valid = false;
 static uint64_t ddram_resp_data = 0;
+static std::deque<uint64_t> ddram_resp_q;
 // DDR3 waitrequest injection (DDRAM_BUSY is the f2sdram bridge's Avalon
 // waitrequest; on hardware it rises for refresh and other bridge masters).
 //   default            never busy (historical behaviour)
@@ -129,6 +136,7 @@ static bool     ddr_pre_rd = false;
 static bool     ddr_pre_we = false;
 static bool     ddr_pre_busy = false;
 static uint32_t ddr_pre_addr = 0;
+static uint32_t ddr_pre_burstcnt = 1;
 static uint32_t ddr_pre_be = 0;
 static uint64_t ddr_pre_din = 0;
 // SVGA framebuffer capture: the RTL writes the linear FB to DDR3 byte 0x3F800000+
@@ -796,12 +804,13 @@ static void step() {
 
 	// Latch the request as the slave sees it across the coming rising edge.
 	if (!tb.clk_sys) {
-		ddr_pre_rd   = tb.ddram_rd != 0;
-		ddr_pre_we   = tb.ddram_we != 0;
-		ddr_pre_busy = tb.ddram_busy != 0;
-		ddr_pre_addr = static_cast<uint32_t>(tb.ddram_addr);
-		ddr_pre_be   = static_cast<uint32_t>(tb.ddram_be);
-		ddr_pre_din  = static_cast<uint64_t>(tb.ddram_din);
+		ddr_pre_rd       = tb.ddram_rd != 0;
+		ddr_pre_we       = tb.ddram_we != 0;
+		ddr_pre_busy     = tb.ddram_busy != 0;
+		ddr_pre_addr     = static_cast<uint32_t>(tb.ddram_addr);
+		ddr_pre_burstcnt = tb.ddram_burstcnt ? static_cast<uint32_t>(tb.ddram_burstcnt) : 1u;
+		ddr_pre_be       = static_cast<uint32_t>(tb.ddram_be);
+		ddr_pre_din      = static_cast<uint64_t>(tb.ddram_din);
 	}
 
 	tb.clk_sys = !tb.clk_sys;
@@ -987,40 +996,52 @@ static void step() {
 			prev_blocked = ddr_pre_rd && ddr_pre_busy;
 		}
 		if (read_accepted) {
-			uint64_t byte_addr = static_cast<uint64_t>(ddr_pre_addr) << 3;
-			uint64_t data = 0;
-			const uint8_t* memory = nullptr;
-			size_t memory_size = 0;
-			uint64_t offset = 0;
-			if (byte_addr >= FB_BASE_BYTE && byte_addr < FB_BASE_BYTE + FB_MEM_SIZE) {
-				memory = fb_mem.data();
-				memory_size = fb_mem.size();
-				offset = byte_addr - FB_BASE_BYTE;
-			} else if (byte_addr >= DDR_SHMEM_BASE &&
-			           byte_addr < DDR_SHMEM_BASE + ddram_mem.size()) {
-				memory = ddram_mem.data();
-				memory_size = ddram_mem.size();
-				offset = byte_addr - DDR_SHMEM_BASE;
-			}
-			if (memory) {
-				for (int i = 0; i < 8; i++) {
-					if (offset + static_cast<uint64_t>(i) < memory_size)
-						data |= static_cast<uint64_t>(memory[offset + i]) << (8 * i);
+			for (uint32_t b = 0; b < ddr_pre_burstcnt; b++) {
+				uint64_t byte_addr = (static_cast<uint64_t>(ddr_pre_addr) + b) << 3;
+				uint64_t data = 0;
+				const uint8_t* memory = nullptr;
+				size_t memory_size = 0;
+				uint64_t offset = 0;
+				if (byte_addr >= DDR_GUEST_BASE && byte_addr < DDR_GUEST_BASE + guest_ram_mem.size()) {
+					memory = guest_ram_mem.data();
+					memory_size = guest_ram_mem.size();
+					offset = byte_addr - DDR_GUEST_BASE;
+				} else if (byte_addr >= FB_BASE_BYTE && byte_addr < FB_BASE_BYTE + FB_MEM_SIZE) {
+					memory = fb_mem.data();
+					memory_size = fb_mem.size();
+					offset = byte_addr - FB_BASE_BYTE;
+				} else if (byte_addr >= DDR_SHMEM_BASE &&
+				           byte_addr < DDR_SHMEM_BASE + ddram_mem.size()) {
+					memory = ddram_mem.data();
+					memory_size = ddram_mem.size();
+					offset = byte_addr - DDR_SHMEM_BASE;
 				}
+				if (memory) {
+					for (int i = 0; i < 8; i++) {
+						if (offset + static_cast<uint64_t>(i) < memory_size)
+							data |= static_cast<uint64_t>(memory[offset + i]) << (8 * i);
+					}
+				}
+				ddram_resp_q.push_back(data);
 			}
-			ddram_resp_data = data;
+		}
+		if (!ddram_resp_q.empty()) {
+			ddram_resp_data = ddram_resp_q.front();
+			ddram_resp_q.pop_front();
 			ddram_resp_valid = true;
-		} else if (ddram_resp_valid) {
+		} else {
 			ddram_resp_valid = false;
 		}
-		// DDR3 write (SVGA framebuffer + any other ddram writes), byte-enabled
+		// DDR3 write (guest RAM, SVGA framebuffer, shared mailbox), byte-enabled
 		if (ddr_pre_we && !ddr_pre_busy) {
 			uint64_t byte_addr = static_cast<uint64_t>(ddr_pre_addr) << 3;
 			for (int i = 0; i < 8; i++) {
 				if (!((ddr_pre_be >> i) & 1)) continue;
 				uint8_t b = static_cast<uint8_t>((ddr_pre_din >> (8 * i)) & 0xFF);
 				uint64_t a = byte_addr + static_cast<uint64_t>(i);
-				if (a >= FB_BASE_BYTE && a < FB_BASE_BYTE + FB_MEM_SIZE) {
+				if (a >= DDR_GUEST_BASE && (a - DDR_GUEST_BASE) < guest_ram_mem.size()) {
+					guest_ram_mem[a - DDR_GUEST_BASE] = b;
+				} else if (a >= FB_BASE_BYTE && a < FB_BASE_BYTE + FB_MEM_SIZE) {
 					fb_mem[a - FB_BASE_BYTE] = b;
 				} else if (a >= DDR_SHMEM_BASE && (a - DDR_SHMEM_BASE) < ddram_mem.size()) {
 					ddram_mem[a - DDR_SHMEM_BASE] = b;
@@ -1872,16 +1893,14 @@ int main(int argc, char** argv) {
 			// BIOS and restore stub) replaces the staged ROMs and RAM.
 			try {
 				const vector<uint8_t> image = read_file(load_ram_path);
-				// The boot copier moves 0xC0000-0xFFFFF from DDR into SDRAM
+				// The boot copier moves 0xC0000-0xFFFFF from DDR into guest DDR3
 				// (and its BIOS mirror at 0xFC0000); the rest goes straight
-				// into the SDRAM model.
+				// into guest_ram_mem.
 				ddr_write(0, image);
-				auto& guest = tb.z486_mister_sim->simulated_de10_guest_memory__DOT__memory__DOT__mem;
 				const size_t limit = std::min<size_t>(image.size(), 0xFC0000);
-				for (size_t a = 0; a + 1 < limit; a += 2) {
+				for (size_t a = 0; a < limit; a++) {
 					if (a >= 0xC0000 && a < 0x100000) continue;
-					guest[a >> 1] =
-						static_cast<uint16_t>(image[a] | (image[a + 1] << 8));
+					guest_ram_mem[a] = image[a];
 				}
 				cout << "Loaded " << image.size() << " bytes of RAM from " << load_ram_path
 				     << " (UMA window writable)\n";
@@ -2195,7 +2214,7 @@ int main(int argc, char** argv) {
 
 	auto write_harness = [&](std::ostream& out) {
 		const uint32_t magic = 0x5A434B50; // ZCKP
-		const uint32_t version = 6;
+		const uint32_t version = 7;
 		write_pod(out, magic);
 		write_pod(out, version);
 		write_pod(out, sim_time);
@@ -2204,8 +2223,14 @@ int main(int argc, char** argv) {
 		write_pod(out, audio_clock_accum);
 		write_pod(out, audio_sample_accum);
 		write_vector_u8(out, ddram_mem);
+		write_vector_u8(out, guest_ram_mem);
 		write_pod(out, ddram_resp_valid);
 		write_pod(out, ddram_resp_data);
+		{
+			uint32_t qn = static_cast<uint32_t>(ddram_resp_q.size());
+			write_pod(out, qn);
+			for (uint64_t v : ddram_resp_q) write_pod(out, v);
+		}
 		write_vector_u8(out, fb_mem);
 		write_pod(out, fb_palette);
 		write_vector_u8(out, zsst_mem);
@@ -2305,7 +2330,7 @@ int main(int argc, char** argv) {
 		uint32_t version = 0;
 		read_pod(in, magic);
 		read_pod(in, version);
-		if (magic != 0x5A434B50 || (version < 1 || version > 6)) {
+		if (magic != 0x5A434B50 || (version < 1 || version > 7)) {
 			throw std::runtime_error("bad simulator checkpoint");
 		}
 		read_pod(in, sim_time);
@@ -2319,8 +2344,22 @@ int main(int argc, char** argv) {
 			audio_sample_accum = 0;
 		}
 		read_vector_u8(in, ddram_mem);
+		if (version >= 7)
+			read_vector_u8(in, guest_ram_mem);
+		else
+			std::fill(guest_ram_mem.begin(), guest_ram_mem.end(), 0);
 		read_pod(in, ddram_resp_valid);
 		read_pod(in, ddram_resp_data);
+		ddram_resp_q.clear();
+		if (version >= 7) {
+			uint32_t qn = 0;
+			read_pod(in, qn);
+			for (uint32_t i = 0; i < qn; i++) {
+				uint64_t v = 0;
+				read_pod(in, v);
+				ddram_resp_q.push_back(v);
+			}
+		}
 		if (version >= 5) {
 			read_vector_u8(in, fb_mem);
 			read_pod(in, fb_palette);

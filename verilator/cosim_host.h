@@ -9,6 +9,8 @@
 class Vz486_mister_sim;
 
 // Enable before the first clock; ram_mb as the guest sees it.
+uint8_t* sim_guest_ram_data();
+size_t   sim_guest_ram_size();
 void cosim_host_enable(Vz486_mister_sim* tb, unsigned ram_mb);
 // Once per clock, after the falling-edge evaluation (the taps then show the
 // transfers of the coming rising edge). Returns false after a divergence.

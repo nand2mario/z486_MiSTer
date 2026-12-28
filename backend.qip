@@ -8,9 +8,7 @@ set_global_assignment -name SYSTEMVERILOG_FILE src/soc/sysctl.sv
 set_global_assignment -name SYSTEMVERILOG_FILE src/pic_inta_bridge.sv
 
 set_global_assignment -name SYSTEMVERILOG_FILE src/memory/main_memory.sv
-set_global_assignment -name SYSTEMVERILOG_FILE src/memory/split_sdram_backend.sv
-set_global_assignment -name VERILOG_FILE src/memory/sdram.v
-set_global_assignment -name SYSTEMVERILOG_FILE src/memory/sdram_x2_wrapper.sv
+set_global_assignment -name SYSTEMVERILOG_FILE src/memory/ddr3_guest_backend.sv
 
 set_global_assignment -name VERILOG_FILE src/common/async_fifo.v
 set_global_assignment -name SYSTEMVERILOG_FILE src/common/cdc_vector_handshake_continuous.sv

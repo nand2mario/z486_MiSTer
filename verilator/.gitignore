@@ -1,4 +1,9 @@
 obj_dir/
 ucode.hex
+dispatch_op.hex
+dispatch_grp.hex
+x87_fpu_ucode.hex
+x87_fpu_disp.hex
+x87_fpu_kon.hex
 waveform.fst
 obj_dir_*/

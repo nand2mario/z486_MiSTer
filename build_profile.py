@@ -42,16 +42,49 @@ class Profile:
     description: str
     pll_summary: str
     clock_rate_hz: int
+    vga_clock_rate_hz: int
     enable_hw_debug: bool
     assignments: tuple[tuple[str, str], ...]
+
+
+SPEED_ASSIGNMENTS: tuple[tuple[str, str], ...] = (
+    ("OPTIMIZATION_MODE", '"HIGH PERFORMANCE EFFORT"'),
+    ("OPTIMIZATION_TECHNIQUE", "SPEED"),
+    ("ALLOW_POWER_UP_DONT_CARE", "ON"),
+    ("OPTIMIZE_POWER_DURING_FITTING", "OFF"),
+    ("OPTIMIZE_POWER_DURING_SYNTHESIS", "OFF"),
+    ("FITTER_EFFORT", '"STANDARD FIT"'),
+    ("QII_AUTO_PACKED_REGISTERS", '"SPARSE AUTO"'),
+    ("ALM_REGISTER_PACKING_EFFORT", "LOW"),
+    ("FINAL_PLACEMENT_OPTIMIZATION", "ALWAYS"),
+    ("ENABLE_BENEFICIAL_SKEW_OPTIMIZATION", "ON"),
+    ("PHYSICAL_SYNTHESIS_COMBO_LOGIC", "ON"),
+    ("PHYSICAL_SYNTHESIS_EFFORT", "EXTRA"),
+    ("PHYSICAL_SYNTHESIS_REGISTER_RETIMING", "ON"),
+    ("PHYSICAL_SYNTHESIS_REGISTER_DUPLICATION", "ON"),
+    ("PHYSICAL_SYNTHESIS_ASYNCHRONOUS_SIGNAL_PIPELINING", "ON"),
+    ("MUX_RESTRUCTURE", "ON"),
+    ("PRE_MAPPING_RESYNTHESIS", "ON"),
+    ("ADV_NETLIST_OPT_SYNTH_WYSIWYG_REMAP", "ON"),
+    ("SYNTH_GATED_CLOCK_CONVERSION", "ON"),
+    ("REMOVE_REDUNDANT_LOGIC_CELLS", "ON"),
+    ("ROUTER_LCELL_INSERTION_AND_LOGIC_DUPLICATION", "ON"),
+    ("ROUTER_REGISTER_DUPLICATION", "ON"),
+    ("ROUTER_TIMING_OPTIMIZATION_LEVEL", "MAXIMUM"),
+    ("ROUTER_CLOCKING_TOPOLOGY_ANALYSIS", "ON"),
+    ("ECO_OPTIMIZE_TIMING", "ON"),
+    ("PERIPHERY_TO_CORE_PLACEMENT_AND_ROUTING_OPTIMIZATION", "ON"),
+    ("FITTER_AGGRESSIVE_ROUTABILITY_OPTIMIZATION", "ALWAYS"),
+)
 
 
 PROFILES: dict[str, Profile] = {
     "base": Profile(
         name="base",
-        description="50 MHz clk_cpu / 25 MHz clk_soc, 225 deg SDRAM, HW debugger enabled",
-        pll_summary="50 / 25 MHz, SDRAM phase 225 deg",
+        description="50 MHz clk_cpu / 25 MHz clk_soc / 90 MHz clk_vga, 225 deg SDRAM, HW debugger enabled",
+        pll_summary="50 / 25 / 90 MHz, SDRAM phase 225 deg",
         clock_rate_hz=50_000_000,
+        vga_clock_rate_hz=90_000_000,
         enable_hw_debug=True,
         assignments=(
             ("OPTIMIZATION_MODE", "BALANCED"),
@@ -62,9 +95,10 @@ PROFILES: dict[str, Profile] = {
     ),
     "debug": Profile(
         name="debug",
-        description="65 MHz clk_cpu / 32.5 MHz clk_soc, 180 deg SDRAM, HW debugger enabled",
-        pll_summary="65 / 32.5 MHz, SDRAM phase 180 deg",
+        description="65 MHz clk_cpu / 32.5 MHz clk_soc / 65 MHz clk_vga, 180 deg SDRAM, HW debugger enabled",
+        pll_summary="65 / 32.5 / 65 MHz, SDRAM phase 180 deg",
         clock_rate_hz=65_000_000,
+        vga_clock_rate_hz=65_000_000,
         enable_hw_debug=True,
         assignments=(
             ("OPTIMIZATION_MODE", "BALANCED"),
@@ -75,111 +109,39 @@ PROFILES: dict[str, Profile] = {
     ),
     "stable": Profile(
         name="stable",
-        description="75 MHz clk_cpu / 37.5 MHz clk_soc, 180 deg SDRAM, STA-closed target, HW debug off",
-        pll_summary="75 / 37.5 MHz, SDRAM phase 180 deg",
+        description="75 MHz clk_cpu / 37.5 MHz clk_soc / 90 MHz clk_vga, 180 deg SDRAM, STA-closed target, HW debug off",
+        pll_summary="75 / 37.5 / 90 MHz, SDRAM phase 180 deg",
         clock_rate_hz=75_000_000,
+        vga_clock_rate_hz=90_000_000,
         enable_hw_debug=False,
-        assignments=(
-            ("OPTIMIZATION_MODE", "BALANCED"),
-            ("ALLOW_POWER_UP_DONT_CARE", "ON"),
-            ("OPTIMIZE_POWER_DURING_FITTING", "OFF"),
-            ("OPTIMIZE_POWER_DURING_SYNTHESIS", "OFF"),
-            ("FITTER_EFFORT", '"STANDARD FIT"'),
-            ("QII_AUTO_PACKED_REGISTERS", '"MINIMIZE AREA"'),
-            ("ALM_REGISTER_PACKING_EFFORT", "HIGH"),
-            ("FINAL_PLACEMENT_OPTIMIZATION", "ALWAYS"),
-            ("ENABLE_BENEFICIAL_SKEW_OPTIMIZATION", "ON"),
-            ("PHYSICAL_SYNTHESIS_COMBO_LOGIC", "OFF"),
-            ("PHYSICAL_SYNTHESIS_COMBO_LOGIC_FOR_AREA", "ON"),
-            ("PHYSICAL_SYNTHESIS_REGISTER_RETIMING", "OFF"),
-            ("PHYSICAL_SYNTHESIS_REGISTER_DUPLICATION", "OFF"),
-            ("REMOVE_REDUNDANT_LOGIC_CELLS", "ON"),
-            ("ROUTER_TIMING_OPTIMIZATION_LEVEL", "MAXIMUM"),
-            ("ROUTER_CLOCKING_TOPOLOGY_ANALYSIS", "ON"),
-            ("FITTER_AGGRESSIVE_ROUTABILITY_OPTIMIZATION", "ALWAYS"),
-            ("SEED", "7"),
-        ),
+        assignments=SPEED_ASSIGNMENTS + (("SEED", "1"),),
     ),
     "production": Profile(
         name="production",
-        description="90 MHz clk_cpu / 45 MHz clk_soc, 180 deg SDRAM, area-aware high-perf fit, HW debug off",
-        pll_summary="90 / 45 MHz, SDRAM phase 180 deg",
+        description="90 MHz clk_cpu / 45 MHz clk_soc / 90 MHz clk_vga, 180 deg SDRAM, speed high-perf fit, HW debug off",
+        pll_summary="90 / 45 / 90 MHz, SDRAM phase 180 deg",
         clock_rate_hz=90_000_000,
+        vga_clock_rate_hz=90_000_000,
         enable_hw_debug=False,
-        assignments=(
-            ("OPTIMIZATION_MODE", '"HIGH PERFORMANCE EFFORT"'),
-            ("ALLOW_POWER_UP_DONT_CARE", "ON"),
-            ("OPTIMIZE_POWER_DURING_FITTING", "OFF"),
-            ("OPTIMIZE_POWER_DURING_SYNTHESIS", "OFF"),
-            ("FITTER_EFFORT", '"STANDARD FIT"'),
-            ("QII_AUTO_PACKED_REGISTERS", '"MINIMIZE AREA"'),
-            ("ALM_REGISTER_PACKING_EFFORT", "HIGH"),
-            ("FINAL_PLACEMENT_OPTIMIZATION", "ALWAYS"),
-            ("ENABLE_BENEFICIAL_SKEW_OPTIMIZATION", "ON"),
-            ("PHYSICAL_SYNTHESIS_COMBO_LOGIC", "ON"),
-            ("PHYSICAL_SYNTHESIS_COMBO_LOGIC_FOR_AREA", "ON"),
-            ("PHYSICAL_SYNTHESIS_REGISTER_RETIMING", "OFF"),
-            ("PHYSICAL_SYNTHESIS_REGISTER_DUPLICATION", "OFF"),
-            ("REMOVE_REDUNDANT_LOGIC_CELLS", "ON"),
-            ("ROUTER_TIMING_OPTIMIZATION_LEVEL", "MAXIMUM"),
-            ("ROUTER_CLOCKING_TOPOLOGY_ANALYSIS", "ON"),
-            ("FITTER_AGGRESSIVE_ROUTABILITY_OPTIMIZATION", "ALWAYS"),
-            ("SEED", "4"),
-        ),
+        assignments=SPEED_ASSIGNMENTS + (("SEED", "1"),),
     ),
     "90mhz": Profile(
         name="90mhz",
-        description="90 MHz clk_cpu / 45 MHz clk_soc, 180 deg SDRAM, area-aware high-perf fit, HW debug off",
-        pll_summary="90 / 45 MHz, SDRAM phase 180 deg",
+        description="90 MHz clk_cpu / 45 MHz clk_soc / 90 MHz clk_vga, 180 deg SDRAM, speed high-perf fit, HW debug off",
+        pll_summary="90 / 45 / 90 MHz, SDRAM phase 180 deg",
         clock_rate_hz=90_000_000,
+        vga_clock_rate_hz=90_000_000,
         enable_hw_debug=False,
-        assignments=(
-            ("OPTIMIZATION_MODE", '"HIGH PERFORMANCE EFFORT"'),
-            ("ALLOW_POWER_UP_DONT_CARE", "ON"),
-            ("OPTIMIZE_POWER_DURING_FITTING", "OFF"),
-            ("OPTIMIZE_POWER_DURING_SYNTHESIS", "OFF"),
-            ("FITTER_EFFORT", '"STANDARD FIT"'),
-            ("QII_AUTO_PACKED_REGISTERS", '"MINIMIZE AREA"'),
-            ("ALM_REGISTER_PACKING_EFFORT", "HIGH"),
-            ("FINAL_PLACEMENT_OPTIMIZATION", "ALWAYS"),
-            ("ENABLE_BENEFICIAL_SKEW_OPTIMIZATION", "ON"),
-            ("PHYSICAL_SYNTHESIS_COMBO_LOGIC", "ON"),
-            ("PHYSICAL_SYNTHESIS_COMBO_LOGIC_FOR_AREA", "ON"),
-            ("PHYSICAL_SYNTHESIS_REGISTER_RETIMING", "OFF"),
-            ("PHYSICAL_SYNTHESIS_REGISTER_DUPLICATION", "OFF"),
-            ("REMOVE_REDUNDANT_LOGIC_CELLS", "ON"),
-            ("ROUTER_TIMING_OPTIMIZATION_LEVEL", "MAXIMUM"),
-            ("ROUTER_CLOCKING_TOPOLOGY_ANALYSIS", "ON"),
-            ("FITTER_AGGRESSIVE_ROUTABILITY_OPTIMIZATION", "ALWAYS"),
-            ("SEED", "4"),
-        ),
+        assignments=SPEED_ASSIGNMENTS + (("SEED", "1"),),
     ),
     "95mhz": Profile(
         name="95mhz",
-        description="95 MHz clk_cpu / 47.5 MHz clk_soc, 180 deg SDRAM, area-aware high-perf fit, HW debug off",
-        pll_summary="95 / 47.5 MHz, SDRAM phase 180 deg",
+        description="95 MHz clk_cpu / 47.5 MHz clk_soc / 95 MHz clk_vga, 180 deg SDRAM, speed high-perf fit, HW debug off",
+        pll_summary="95 / 47.5 / 95 MHz, SDRAM phase 180 deg",
         clock_rate_hz=95_000_000,
+        vga_clock_rate_hz=95_000_000,
         enable_hw_debug=False,
-        assignments=(
-            ("OPTIMIZATION_MODE", '"HIGH PERFORMANCE EFFORT"'),
-            ("ALLOW_POWER_UP_DONT_CARE", "ON"),
-            ("OPTIMIZE_POWER_DURING_FITTING", "OFF"),
-            ("OPTIMIZE_POWER_DURING_SYNTHESIS", "OFF"),
-            ("FITTER_EFFORT", '"STANDARD FIT"'),
-            ("QII_AUTO_PACKED_REGISTERS", '"MINIMIZE AREA"'),
-            ("ALM_REGISTER_PACKING_EFFORT", "HIGH"),
-            ("FINAL_PLACEMENT_OPTIMIZATION", "ALWAYS"),
-            ("ENABLE_BENEFICIAL_SKEW_OPTIMIZATION", "ON"),
-            ("PHYSICAL_SYNTHESIS_COMBO_LOGIC", "ON"),
-            ("PHYSICAL_SYNTHESIS_COMBO_LOGIC_FOR_AREA", "ON"),
-            ("PHYSICAL_SYNTHESIS_REGISTER_RETIMING", "OFF"),
-            ("PHYSICAL_SYNTHESIS_REGISTER_DUPLICATION", "OFF"),
-            ("REMOVE_REDUNDANT_LOGIC_CELLS", "ON"),
-            ("ROUTER_TIMING_OPTIMIZATION_LEVEL", "MAXIMUM"),
-            ("ROUTER_CLOCKING_TOPOLOGY_ANALYSIS", "ON"),
-            ("FITTER_AGGRESSIVE_ROUTABILITY_OPTIMIZATION", "ALWAYS"),
-            ("SEED", "7"),
-        ),
+        assignments=SPEED_ASSIGNMENTS + (("SEED", "7"),),
     ),
 }
 
@@ -268,6 +230,16 @@ def apply_top_clock_rate(profile: Profile, dry_run: bool) -> None:
     if count != 1:
         raise SystemExit(f"Expected exactly one CLOCK_RATE_HZ localparam in {TOP.name}")
 
+    updated, vga_count = re.subn(
+        r"^localparam[ \t]+VGA_CLOCK_RATE_HZ[ \t]*=[ \t]*[^;]+;[ \t]*$",
+        f"localparam VGA_CLOCK_RATE_HZ = {format_clock_rate(profile.vga_clock_rate_hz)};",
+        updated,
+        count=1,
+        flags=re.MULTILINE,
+    )
+    if vga_count != 1:
+        raise SystemExit(f"Expected exactly one VGA_CLOCK_RATE_HZ localparam in {TOP.name}")
+
     hw_val = "1'b1" if profile.enable_hw_debug else "1'b0"
     updated, hw_count = re.subn(
         r"^(`else\nlocalparam[ \t]+bit[ \t]+ENABLE_HW_DEBUG[ \t]*=[ \t]*)1'b[01];[ \t]*$",
@@ -318,6 +290,12 @@ def profile_mismatches(profile: Profile, project_dir: Path = PROJECT_DIR) -> lis
     if rate != profile.clock_rate_hz:
         problems.append(f"{TOP.name}: CLOCK_RATE_HZ is {rate}, the {profile.name} profile "
                         f"needs {format_clock_rate(profile.clock_rate_hz)}")
+    vga_match = re.search(r"^localparam[ \t]+VGA_CLOCK_RATE_HZ[ \t]*=[ \t]*([0-9_]+);",
+                          top_text, re.MULTILINE)
+    vga_rate = int(vga_match.group(1).replace("_", "")) if vga_match else None
+    if vga_rate != profile.vga_clock_rate_hz:
+        problems.append(f"{TOP.name}: VGA_CLOCK_RATE_HZ is {vga_rate}, the {profile.name} profile "
+                        f"needs {format_clock_rate(profile.vga_clock_rate_hz)}")
     hw_match = re.search(
         r"^`else\nlocalparam[ \t]+bit[ \t]+ENABLE_HW_DEBUG[ \t]*=[ \t]*(1'b[01]);",
         top_text,

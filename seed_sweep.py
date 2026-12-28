@@ -12,8 +12,10 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import csv
+import errno
 import fnmatch
 import os
+import pty
 import re
 import shutil
 import subprocess
@@ -149,9 +151,45 @@ def print_event(message: str, *, blank_before: bool = False) -> None:
 def run_cmd(cmd: list[str], cwd: Path, log: Path, stream: bool = True) -> int:
     env = os.environ.copy()
     env["PYTHONUNBUFFERED"] = "1"
-    with log.open("w") as f:
+    with log.open("w", buffering=1) as f:
         f.write("$ " + " ".join(cmd) + "\n")
         f.flush()
+        try:
+            master_fd, slave_fd = pty.openpty()
+        except OSError:
+            master_fd = slave_fd = -1
+
+        if master_fd >= 0:
+            proc = subprocess.Popen(
+                cmd,
+                cwd=cwd,
+                stdin=subprocess.DEVNULL,
+                stdout=slave_fd,
+                stderr=slave_fd,
+                close_fds=True,
+                env=env,
+            )
+            os.close(slave_fd)
+            try:
+                while True:
+                    try:
+                        chunk = os.read(master_fd, 4096)
+                    except OSError as exc:
+                        if exc.errno == errno.EIO:
+                            break
+                        raise
+                    if not chunk:
+                        break
+                    text = chunk.decode("utf-8", errors="replace").replace("\r\n", "\n")
+                    if stream:
+                        sys.stdout.write(text)
+                        sys.stdout.flush()
+                    f.write(text)
+                    f.flush()
+            finally:
+                os.close(master_fd)
+            return proc.wait()
+
         proc = subprocess.Popen(
             cmd,
             cwd=cwd,
@@ -164,7 +202,9 @@ def run_cmd(cmd: list[str], cwd: Path, log: Path, stream: bool = True) -> int:
         for line in proc.stdout:
             if stream:
                 sys.stdout.write(line)
+                sys.stdout.flush()
             f.write(line)
+            f.flush()
         return proc.wait()
 
 
@@ -493,7 +533,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--profile",
         default=REQUIRED_BUILD_PROFILE,
-        choices=("production", "debug", "base"),
+        choices=tuple(build_profile.PROFILES),
         help="build profile applied to the isolated source snapshot (the checked-in project stays "
              "on production); use 'debug' (65 MHz) for single-seed routine measurements",
     )

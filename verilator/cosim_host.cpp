@@ -75,14 +75,10 @@ void diverge(const char* what, uint64_t t) {
 }
 
 void copy_ram() {
-    auto& mem = g_tb->z486_mister_sim->simulated_de10_guest_memory__DOT__memory__DOT__mem;
+    const uint8_t* mem = sim_guest_ram_data();
     uint8_t* r = cosim_ram();
-    const size_t n = size_t(g_ram_mb) << 20;
-    for (size_t a = 0; a < n; a += 2) {
-        uint16_t w = mem[a >> 1];
-        r[a] = w & 0xFF;
-        r[a + 1] = w >> 8;
-    }
+    const size_t n = std::min(size_t(g_ram_mb) << 20, sim_guest_ram_size());
+    std::memcpy(r, mem, n);
 }
 
 // General registers at each issue against the reference's state before that
@@ -392,6 +388,16 @@ bool cosim_host_cycle(uint64_t t) {
 
     if (tb.cosim_rpti && !g_rpti_prev && g_have_cur) g_cur_restarted = true;
     g_rpti_prev = tb.cosim_rpti;
+    if (tb.cosim_fused_issue) {
+        if (!g_ram_copied) {
+            copy_ram();
+            g_ram_copied = true;
+        }
+        IssueEv fev = { tb.cosim_fused_eip, tb.cosim_ecx, tb.cosim_eflags, tb.cosim_issue_cs, t, {} };
+        for (int r = 0; r < 8; r++) fev.gpr[r] = tb.cosim_gprs[r];
+        g_issues.push_back(fev);
+        g_issued++;
+    }
     if (tb.cosim_issue) {
         if (!g_ram_copied) {
             copy_ram();
@@ -403,7 +409,7 @@ bool cosim_host_cycle(uint64_t t) {
         g_issued++;
     }
     if (!g_issues.empty() && !process_issues()) return false;
-    g_snap_candidate = tb.cosim_issue && !tb.cosim_dreq_acc && !tb.cosim_fst_acc &&
+    g_snap_candidate = tb.cosim_issue && !tb.cosim_fused_issue && !tb.cosim_dreq_acc && !tb.cosim_fst_acc &&
                        !tb.cosim_drd_done && !tb.cosim_dma_wr && g_have_cur && g_issues.empty() &&
                        g_reads.empty() && g_vectors.empty();
     return true;
@@ -502,25 +508,21 @@ bool cosim_host_snapshot_ready() {
     const Vz486_mister_sim& tb = *g_tb;
     if (!tb.cosim_cpu_reset_n || !tb.cosim_bus_quiet) return false;
     g_snap_quiet++;
-    if (tb.cosim_issue || tb.cosim_dreq_acc || tb.cosim_fst_acc || tb.cosim_drd_done || tb.cosim_dma_wr)
+    if (tb.cosim_issue || tb.cosim_fused_issue || tb.cosim_dreq_acc || tb.cosim_fst_acc || tb.cosim_drd_done || tb.cosim_dma_wr)
         return false;
     g_snap_idle++;
     return cosim_snapshot_ok();
 }
 
 size_t cosim_host_compare_ram() {
-    auto& mem = g_tb->z486_mister_sim->simulated_de10_guest_memory__DOT__memory__DOT__mem;
+    const uint8_t* mem = sim_guest_ram_data();
     const uint8_t* r = cosim_ram();
-    const size_t n = size_t(g_ram_mb) << 20;
+    const size_t n = std::min(size_t(g_ram_mb) << 20, sim_guest_ram_size());
     size_t diffs = 0;
-    for (size_t a = 0; a < n; a += 2) {
+    for (size_t a = 0; a < n; a++) {
         if (a >= 0xA0000 && a < 0xC0000) continue;
-        const uint16_t w = mem[a >> 1];
-        for (int i = 0; i < 2; i++) {
-            const uint8_t m = (w >> (8 * i)) & 0xFF;
-            if (m != r[a + i] && diffs++ < 8)
-                printf("cosim: RAM %08zx: reference %02x, SDRAM %02x\n", a + i, r[a + i], m);
-        }
+        if (mem[a] != r[a] && diffs++ < 8)
+            printf("cosim: RAM %08zx: reference %02x, DDR3 %02x\n", a, r[a], mem[a]);
     }
     return diffs;
 }
@@ -537,15 +539,14 @@ unsigned g_key_uses = 0;
 
 void ram_to_sdram() {
     // The reference RAM is architectural: z486's caches and buffers are
-    // empty after a restore, so SDRAM takes this copy (A0000-BFFFF is the
+    // empty after a restore, so guest DDR3 takes this copy (A0000-BFFFF is the
     // VGA's and stays as it is).
-    auto& mem = g_tb->z486_mister_sim->simulated_de10_guest_memory__DOT__memory__DOT__mem;
+    uint8_t* mem = sim_guest_ram_data();
     const uint8_t* r = cosim_ram();
-    const size_t n = size_t(g_ram_mb) << 20;
-    for (size_t a = 0; a < n; a += 2) {
-        if (a >= 0xA0000 && a < 0xC0000) continue;
-        mem[a >> 1] = uint16_t(r[a] | (r[a + 1] << 8));
-    }
+    const size_t n = std::min(size_t(g_ram_mb) << 20, sim_guest_ram_size());
+    std::memcpy(mem, r, std::min<size_t>(n, 0xA0000));
+    if (n > 0xC0000)
+        std::memcpy(mem + 0xC0000, r + 0xC0000, n - 0xC0000);
 }
 }  // namespace
 

@@ -21,7 +21,7 @@ SDL_LIBS=$(shell sdl2-config --libs)
 PNG_CFLAGS=$(shell pkg-config --cflags libpng)
 PNG_LIBS=$(shell pkg-config --libs libpng)
 VERILATOR_X_FLAGS ?=
-VERILATOR_FLAGS = +1800-2017ext+sv --trace-fst --trace-structs --savable --top-module z486_mister_sim --Mdir $(OBJ_DIR) -GCLOCK_RATE_HZ=$(SIM_CLOCK_HZ) -GENABLE_X87=$(ENABLE_X87) --cc --exe $(VERILATOR_X_FLAGS) -CFLAGS "$(MISTERFS_HOST_FLAGS) $(SDL_CFLAGS) $(PNG_CFLAGS) $(SIM_OPT_LEVEL) $(SIM_ARCH_FLAGS) -DSIM_SYSTEM_CLOCK_HZ=$(SIM_CLOCK_HZ) -DSIM_ENABLE_X87=$(ENABLE_X87) -std=c++17 -pthread" -LDFLAGS "$(SDL_LIBS) $(PNG_LIBS) -pthread $(abspath $(COSIM_LIB)) -lm" -Wno-WIDTH -Wno-PINMISSING -Wno-COMBDLY -Wno-TIMESCALEMOD -Wno-IMPLICITSTATIC -Wno-CASEOVERLAP -Wno-CASEINCOMPLETE -Wno-UNOPTFLAT -Wno-REALCVT -Wno-ASCRANGE -Wno-MULTIDRIVEN -Wno-LATCH -Wno-BLKANDNBLK -DZ486_ALTERA_ALU=1 -DZ486_COSIM=1 -DZ486_ROM_DIR='"$(abspath $(DZ))"'
+VERILATOR_FLAGS = +1800-2017ext+sv --trace-fst --trace-structs --savable --top-module z486_mister_sim --Mdir $(OBJ_DIR) -GCLOCK_RATE_HZ=$(SIM_CLOCK_HZ) -GENABLE_X87=$(ENABLE_X87) --cc --exe $(VERILATOR_X_FLAGS) -CFLAGS "$(MISTERFS_HOST_FLAGS) $(SDL_CFLAGS) $(PNG_CFLAGS) $(SIM_OPT_LEVEL) $(SIM_ARCH_FLAGS) -DSIM_SYSTEM_CLOCK_HZ=$(SIM_CLOCK_HZ) -DSIM_ENABLE_X87=$(ENABLE_X87) -std=c++17 -pthread" -LDFLAGS "$(SDL_LIBS) $(PNG_LIBS) -pthread $(abspath $(COSIM_LIB)) -lm" -Wno-WIDTH -Wno-PINMISSING -Wno-COMBDLY -Wno-TIMESCALEMOD -Wno-IMPLICITSTATIC -Wno-CASEOVERLAP -Wno-CASEINCOMPLETE -Wno-UNOPTFLAT -Wno-REALCVT -Wno-ASCRANGE -Wno-MULTIDRIVEN -Wno-LATCH -Wno-BLKANDNBLK -DZ486_ALTERA_ALU=1 -DZ486_COSIM=1 -DZ486X_CORE=1 -DZ486_ROM_DIR='"$(abspath $(DZ))"'
 VERILATOR_INCLUDE = -I../src -I../src/z486 -I../src/z486/x87
 
 D=../src
@@ -33,11 +33,7 @@ CPU_SOURCES = \
 		  $(DZ)/z486_decoder.sv $(DZ)/z486_mmu_arb.sv $(DZ)/z486_prot_pm.sv \
 		  $(DZ)/memory.sv $(DZ)/bus_unit.sv $(DZ)/cache_unit.sv $(DZ)/l1_cache.sv $(DZ)/l1_icache.sv \
 		  $(DZ)/paging_tlb.sv $(DZ)/paging_walker.sv \
-		  $(DZ)/x87/x87_pkg.sv $(DZ)/x87/x87_ucode_pkg.sv $(DZ)/x87/x87_ucode_rom.sv \
-		  $(DZ)/x87/x87_sequencer.sv $(DZ)/x87/x87_executor.sv \
-		  $(DZ)/x87/x87_fp_div.sv $(DZ)/x87/x87_fp_mul.sv $(DZ)/x87/x87_fp_add.sv \
-		  $(DZ)/x87/x87_transfer_fifo.sv \
-		  $(DZ)/x87/x87_command_rom.sv $(DZ)/x87/x87_control.sv \
+		  $(DZ)/x87/x87_fpu_pkg.sv $(DZ)/x87/x87_fpu.sv \
 		  $(DZ)/z486.sv
 
 SOURCES = $(EXTRA_SOURCES) \
@@ -45,7 +41,7 @@ SOURCES = $(EXTRA_SOURCES) \
 		  $(D)/system.sv \
 		  $(CPU_SOURCES) \
 		  $(D)/iobus_adapter.sv $(D)/pic_inta_bridge.sv $(D)/soc/sysctl.sv \
-		  $(D)/memory/main_memory.sv $(D)/memory/split_sdram_backend.sv $(D)/memory/sdram_sim.v \
+		  $(D)/memory/main_memory.sv $(D)/memory/ddr3_guest_backend.sv \
 		  $(D)/soc/dma.v $(D)/soc/cdda.v $(D)/soc/floppy.v $(D)/soc/ide.v $(D)/soc/pic.v $(D)/soc/pit_counter.v $(D)/soc/joystick.v \
 		  $(D)/soc/pit.v $(D)/soc/ps2.v $(D)/soc/rtc.v $(D)/soc/vga.v \
 		  $(D)/common/dpram.v $(D)/common/simple_ram.v $(D)/common/simple_fifo.v $(D)/common/async_fifo.v \
@@ -113,12 +109,16 @@ $(COSIM_LIB): $(wildcard $(COSIM_DIR)/*.c $(COSIM_DIR)/*.h $(COSIM_CPU)/*.c $(CO
 	$(MAKE) -C $(COSIM_DIR) $(notdir $(COSIM_LIB))
 
 $(OBJ_DIR)/Vz486_mister_sim: $(SOURCES) $(CPP_SOURCES) misterfs_host.h cosim_host.h snapshot.h zfile.h ide_hps.h gen_state_table.py $(COSIM_LIB) ../src/z486/ucode.hex \
-		../src/z486/dispatch_op.hex ../src/z486/dispatch_grp.hex Makefile
+		../src/z486/dispatch_op.hex ../src/z486/dispatch_grp.hex \
+		../src/z486/x87/x87_fpu_ucode.hex ../src/z486/x87/x87_fpu_disp.hex ../src/z486/x87/x87_fpu_kon.hex Makefile
 	@# Verilator's own makefile does not see libcosim86.a: relink explicitly.
 	rm -f $@
 	ln -sf ../src/z486/ucode.hex .
 	ln -sf ../src/z486/dispatch_op.hex .
 	ln -sf ../src/z486/dispatch_grp.hex .
+	ln -sf ../src/z486/x87/x87_fpu_ucode.hex .
+	ln -sf ../src/z486/x87/x87_fpu_disp.hex .
+	ln -sf ../src/z486/x87/x87_fpu_kon.hex .
 	@# Verilate, list the model's state for portable snapshots, then compile.
 	$(VERILATOR) $(VERILATOR_FLAGS) $(VERILATOR_INCLUDE) $(SOURCES) $(CPP_SOURCES) $(abspath $(OBJ_DIR))/state_table.cpp
 	python3 gen_state_table.py $(OBJ_DIR) Vz486_mister_sim $(OBJ_DIR)/state_table.cpp
@@ -150,7 +150,7 @@ voodoo:
 
 clean:
 	rm -rf $(OBJ_DIR) obj_dir_trace
-	rm -f ucode.hex dispatch_op.hex dispatch_grp.hex waveform.fst
+	rm -f ucode.hex dispatch_op.hex dispatch_grp.hex x87_fpu_ucode.hex x87_fpu_disp.hex x87_fpu_kon.hex waveform.fst
 
 test-cosim-irq-cs: all
 	nasm -f bin tests/cosim_irq_cs_alias.asm -o $(OBJ_DIR)/cosim_irq_cs_alias.img

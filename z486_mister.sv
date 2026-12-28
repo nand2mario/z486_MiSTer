@@ -110,15 +110,15 @@ module emu
 
 localparam CLOCK_RATE_HZ = 90_000_000;
 localparam SOC_CLOCK_RATE_HZ = CLOCK_RATE_HZ / 2;
-localparam VGA_CLOCK_RATE_HZ = (CLOCK_RATE_HZ < 70_000_000) ? CLOCK_RATE_HZ : SOC_CLOCK_RATE_HZ;
+localparam VGA_CLOCK_RATE_HZ = 90_000_000;
 `ifdef Z486_DISABLE_HW_DEBUG
 localparam bit ENABLE_HW_DEBUG = 1'b0;
 `else
 localparam bit ENABLE_HW_DEBUG = 1'b0;
 `endif
-localparam DCACHE_SET_BITS = 8;   // dcache size: 8 = 16KB, 7 = 8KB (4 ways x 16B/line, backed by L2)
-localparam DCACHE_LINE_WRAP = 1'b1; // the SDRAM backend wraps line reads (critical word first)
-localparam ICACHE_SET_BITS = 8;   // icache size: 8 = 16KB, 7 = 8KB (backed by L2)
+localparam DCACHE_SET_BITS = 8;   // dcache size: 8 = 16KB (64 sets x 4 ways x 64B, backed by 64-bit DDR3)
+localparam DCACHE_LINE_WRAP = 1'b1; // the DDR3 backend wraps 64B line reads via split-burst CWF
+localparam ICACHE_SET_BITS = 8;   // icache size: 8 = 16KB (128 sets x 2 ways x 64B)
 localparam ENABLE_X87 = 1'b1;     // Experimental x87 sidecar build
 localparam ENABLE_CMS = 1'b0;     // Save about 1K ALMs; OPL2/3 remains available.
 
@@ -203,7 +203,7 @@ localparam CONF_STR = {
 wire        clk_sys;
 wire        clk_sdram;
 wire        clk_soc;
-wire        clk_vga = (CLOCK_RATE_HZ < 70_000_000) ? clk_sys : clk_soc;
+wire        clk_vga;
 wire        pll_locked;
 wire        reset_async = RESET | ~pll_locked;
 wire        core_soft_reset_req;
@@ -423,7 +423,9 @@ wire        ioctl_upload;
 wire        ioctl_rd;
 wire [31:0] ioctl_file_ext;
 wire [15:0] sdram_sz;
-wire [1:0] detected_ram_size = |sdram_sz[1:0] ? sdram_sz[1:0] : 2'd1;
+// Guest RAM resides in DE10-Nano HPS DDR3 (128 MiB window 0x2800_0000..0x2FFF_FFFF),
+// so all 16/32/64/128 MB OSD sizes are always available with no SDRAM daughterboard.
+wire [1:0] detected_ram_size = 2'd3;
 // RAM Size lists 64MB first so a cleared status (no saved config) gives
 // 64MB; the option index is the 0-3 = 16/32/64/128MB size code plus 2.
 wire [1:0] selected_ram_size = status[62:61] + 2'd2;
@@ -483,6 +485,7 @@ pll pll
 	.outclk_0 (clk_sys),
 	.outclk_1 (clk_sdram),
 	.outclk_2 (clk_soc),
+	.outclk_3 (clk_vga),
 	.locked   (pll_locked)
 );
 
@@ -646,7 +649,14 @@ wire        core_ddram_rd;
 wire        core_ddram_we;
 wire  [7:0] core_ddram_burstcnt;
 wire        core_ddram_busy;
-assign DDRAM_BURSTCNT = core_ddram_burstcnt;
+wire [28:0] core_ddram_addr;
+wire [63:0] core_ddram_dout;
+wire        core_ddram_dout_ready;
+wire [63:0] core_ddram_din;
+wire  [7:0] core_ddram_be;
+wire        fb_ddram_rd;
+wire        fb_ddram_we;
+wire        fb_ddram_busy;
 
 wire        dbg_mem2_valid;
 wire        dbg_mem2_ready;
@@ -739,10 +749,10 @@ z486_hw_debug #(
 	.core_ddram_we       (core_ddram_we),
 	.core_ddram_burstcnt (core_ddram_burstcnt),
 	.core_ddram_busy     (core_ddram_busy),
-	.bus_ddram_rd        (DDRAM_RD),
-	.bus_ddram_we        (DDRAM_WE),
-	.bus_ddram_busy      (DDRAM_BUSY),
-	.bus_ddram_dout_ready(DDRAM_DOUT_READY),
+	.bus_ddram_rd        (fb_ddram_rd),
+	.bus_ddram_we        (fb_ddram_we),
+	.bus_ddram_busy      (fb_ddram_busy),
+	.bus_ddram_dout_ready(core_ddram_dout_ready),
 	.cpu_dbg_sel         (hw_dbg_sel),
 	.cpu_dbg_data        (hw_dbg_data),
 	.cpu_cs              (core_cpu_cs),
@@ -761,15 +771,11 @@ z486_hw_debug #(
 	.cpu_fetch_eip       (hw_dbg_fetch_eip)
 );
 
-split_sdram_backend #(
-	.FREQ(CLOCK_RATE_HZ),
-	.HAS_DQM(1'b0),
-	.FAST_GRADE(1'b1)
+ddr3_guest_backend #(
+	.GUEST_WIN_PREFIX(5'b00101) // 0x2800_0000..0x2FFF_FFFF (128 MiB)
 ) de10_guest_memory (
 	.clk(clk_sys),
 	.reset(reset_sync_r[2]),
-	.refresh_allowed(1'b1),
-	.sdram_size(sdram_sz[1:0]),
 	.busy(guest_mem_busy),
 	.mem0_valid(guest_mem0_valid),
 	.mem0_ready(guest_mem0_ready),
@@ -797,16 +803,44 @@ split_sdram_backend #(
 	.mem2_addr(dbg_mem2_addr),
 	.mem2_dout(dbg_mem2_dout),
 	.mem2_resp_valid(dbg_mem2_resp_valid),
-	.sdram_dq(SDRAM_DQ),
-	.sdram_a(SDRAM_A),
-	.sdram_ba(SDRAM_BA),
-	.sdram_dqm({SDRAM_DQMH, SDRAM_DQML}),
-	.sdram_nwe(SDRAM_nWE),
-	.sdram_nras(SDRAM_nRAS),
-	.sdram_ncas(SDRAM_nCAS),
-	.sdram_ncs(SDRAM_nCS),
-	.sdram_cke(SDRAM_CKE)
+	.fb_ddram_addr(core_ddram_addr),
+	.fb_ddram_burstcnt(core_ddram_burstcnt),
+	.fb_ddram_busy(fb_ddram_busy),
+	.fb_ddram_dout(core_ddram_dout),
+	.fb_ddram_dout_ready(core_ddram_dout_ready),
+	.fb_ddram_rd(fb_ddram_rd),
+	.fb_ddram_din(core_ddram_din),
+	.fb_ddram_be(core_ddram_be),
+	.fb_ddram_we(fb_ddram_we),
+	.ddram_busy(DDRAM_BUSY),
+	.ddram_burstcnt(DDRAM_BURSTCNT),
+	.ddram_addr(DDRAM_ADDR),
+	.ddram_dout(DDRAM_DOUT),
+	.ddram_dout_ready(DDRAM_DOUT_READY),
+	.ddram_rd(DDRAM_RD),
+	.ddram_din(DDRAM_DIN),
+	.ddram_be(DDRAM_BE),
+	.ddram_we(DDRAM_WE)
 );
+
+// External SDRAM pins are unused (guest RAM is on 64-bit HPS DDR3).
+assign SDRAM_CKE  = 1'b0;
+assign SDRAM_A    = 13'd0;
+assign SDRAM_BA   = 2'd0;
+assign SDRAM_DQ   = 16'hZZZZ;
+assign SDRAM_DQML = 1'b1;
+assign SDRAM_DQMH = 1'b1;
+assign SDRAM_nCS  = 1'b1;
+assign SDRAM_nCAS = 1'b1;
+assign SDRAM_nRAS = 1'b1;
+assign SDRAM_nWE  = 1'b1;
+
+// Stage quasi-static OSD control settings into clk_sys so hps_io (clk_soc)
+// never drives CPU/memory control cones across the 2:1 clock boundary.
+reg [13:0] osd_cfg_sys_r;
+always @(posedge clk_sys) begin
+	osd_cfg_sys_r <= {status[100:98], status[97], status[96], status[95], configured_ram_size, status[37:32]};
+end
 
 system #(
 	.SYS_FREQ(CLOCK_RATE_HZ),
@@ -873,12 +907,12 @@ system #(
 
 	.ddram_busy          (core_ddram_busy),
 	.ddram_burstcnt      (core_ddram_burstcnt),
-	.ddram_addr          (DDRAM_ADDR),
-	.ddram_dout          (DDRAM_DOUT),
-	.ddram_dout_ready    (DDRAM_DOUT_READY),
+	.ddram_addr          (core_ddram_addr),
+	.ddram_dout          (core_ddram_dout),
+	.ddram_dout_ready    (core_ddram_dout_ready),
 	.ddram_rd            (core_ddram_rd),
-	.ddram_din           (DDRAM_DIN),
-	.ddram_be            (DDRAM_BE),
+	.ddram_din           (core_ddram_din),
+	.ddram_be            (core_ddram_be),
 	.ddram_we            (core_ddram_we),
 
 	.sd_clk              (dummy_sd_clk),
@@ -957,13 +991,13 @@ system #(
 	.dbg_avm_resp_valid  (),
 	.dbg_cpu_din_z       (),
 
-	.bootcfg             (status[37:32]),
-	.ram_size            (configured_ram_size),
+	.bootcfg             (osd_cfg_sys_r[5:0]),
+	.ram_size            (osd_cfg_sys_r[7:6]),
 	.uma_ram             (1'b0),
-	.cpu_speed_osd      (cpu_speed_osd),
-	.fast_off           (status[95]),
-	.cache_off          (status[96]),
-	.x87_off            (status[97]),
+	.cpu_speed_osd       (osd_cfg_sys_r[13:11]),
+	.fast_off            (osd_cfg_sys_r[8]),
+	.cache_off           (osd_cfg_sys_r[9]),
+	.x87_off             (osd_cfg_sys_r[10]),
 	.syscfg              (),
 
 	.video_ce            (core_ce_pixel),
@@ -1229,7 +1263,9 @@ defparam debug_uart_tx_i.uart_freq = 115200;
 
 // ao486 runs the raw VGA stream through the MiSTer helper blocks before handing
 // it to sys_top. Do the same here instead of feeding raw sync/DE directly.
-wire core_ce_pixel_gated = core_ce_pixel & ((CLOCK_RATE_HZ < 70_000_000) ? clk_cpu_ce : 1'b1);
+// clk_vga is an independent dedicated PLL clock (90 MHz), so never gate CE_PIXEL
+// with clk_cpu_ce (clk_sys domain).
+wire core_ce_pixel_gated = core_ce_pixel;
 
 video_cleaner video_cleaner
 (
@@ -1374,7 +1410,7 @@ assign SD_MOSI       = 1'bz;
 assign SD_CS         = 1'bz;
 
 assign DDRAM_CLK     = clk_sys;
-assign SDRAM_CLK     = clk_sdram;
+assign SDRAM_CLK     = 1'b0;
 
 wire uart_midi_mode = (uart_mode != 8'd0);
 

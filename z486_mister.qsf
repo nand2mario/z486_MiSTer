@@ -23,25 +23,35 @@ set_global_assignment -name POWER_BOARD_THERMAL_MODEL "NONE (CONSERVATIVE)"
 set_global_assignment -name TIMEQUEST_MULTICORNER_ANALYSIS OFF
 # BEGIN build_profile.py settings
 # Active profile: production
-# 90 MHz clk_cpu / 45 MHz clk_soc, 180 deg SDRAM, area-aware high-perf fit, HW debug off
+# 90 MHz clk_cpu / 45 MHz clk_soc / 90 MHz clk_vga, 180 deg SDRAM, speed high-perf fit, HW debug off
 set_global_assignment -name OPTIMIZATION_MODE "HIGH PERFORMANCE EFFORT"
+set_global_assignment -name OPTIMIZATION_TECHNIQUE SPEED
 set_global_assignment -name ALLOW_POWER_UP_DONT_CARE ON
 set_global_assignment -name OPTIMIZE_POWER_DURING_FITTING OFF
 set_global_assignment -name OPTIMIZE_POWER_DURING_SYNTHESIS OFF
 set_global_assignment -name FITTER_EFFORT "STANDARD FIT"
-set_global_assignment -name QII_AUTO_PACKED_REGISTERS "MINIMIZE AREA"
-set_global_assignment -name ALM_REGISTER_PACKING_EFFORT HIGH
+set_global_assignment -name QII_AUTO_PACKED_REGISTERS "SPARSE AUTO"
+set_global_assignment -name ALM_REGISTER_PACKING_EFFORT LOW
 set_global_assignment -name FINAL_PLACEMENT_OPTIMIZATION ALWAYS
 set_global_assignment -name ENABLE_BENEFICIAL_SKEW_OPTIMIZATION ON
 set_global_assignment -name PHYSICAL_SYNTHESIS_COMBO_LOGIC ON
-set_global_assignment -name PHYSICAL_SYNTHESIS_COMBO_LOGIC_FOR_AREA ON
-set_global_assignment -name PHYSICAL_SYNTHESIS_REGISTER_RETIMING OFF
-set_global_assignment -name PHYSICAL_SYNTHESIS_REGISTER_DUPLICATION OFF
+set_global_assignment -name PHYSICAL_SYNTHESIS_EFFORT EXTRA
+set_global_assignment -name PHYSICAL_SYNTHESIS_REGISTER_RETIMING ON
+set_global_assignment -name PHYSICAL_SYNTHESIS_REGISTER_DUPLICATION ON
+set_global_assignment -name PHYSICAL_SYNTHESIS_ASYNCHRONOUS_SIGNAL_PIPELINING ON
+set_global_assignment -name MUX_RESTRUCTURE ON
+set_global_assignment -name PRE_MAPPING_RESYNTHESIS ON
+set_global_assignment -name ADV_NETLIST_OPT_SYNTH_WYSIWYG_REMAP ON
+set_global_assignment -name SYNTH_GATED_CLOCK_CONVERSION ON
 set_global_assignment -name REMOVE_REDUNDANT_LOGIC_CELLS ON
+set_global_assignment -name ROUTER_LCELL_INSERTION_AND_LOGIC_DUPLICATION ON
+set_global_assignment -name ROUTER_REGISTER_DUPLICATION ON
 set_global_assignment -name ROUTER_TIMING_OPTIMIZATION_LEVEL MAXIMUM
 set_global_assignment -name ROUTER_CLOCKING_TOPOLOGY_ANALYSIS ON
+set_global_assignment -name ECO_OPTIMIZE_TIMING ON
+set_global_assignment -name PERIPHERY_TO_CORE_PLACEMENT_AND_ROUTING_OPTIMIZATION ON
 set_global_assignment -name FITTER_AGGRESSIVE_ROUTABILITY_OPTIMIZATION ALWAYS
-set_global_assignment -name SEED 4
+set_global_assignment -name SEED 1
 # END build_profile.py settings
 set_global_assignment -name VERILOG_MACRO "Z486_QUARTUS_M10K_UCODE=1"
 set_global_assignment -name VERILOG_MACRO "Z486_ALTERA_ALU=1"
@@ -284,8 +294,9 @@ set_global_assignment -name SYSTEMVERILOG_FILE z486_mister.sv
 set_global_assignment -name MIF_FILE src/z486/dispatch_op.mif
 set_global_assignment -name MIF_FILE src/z486/dispatch_grp.mif
 set_global_assignment -name MIF_FILE src/z486/ucode.mif
-set_global_assignment -name MIF_FILE src/z486/x87/x87_ucode.mif
-set_global_assignment -name MIF_FILE src/z486/x87/x87_command_decode.mif
+set_global_assignment -name MIF_FILE src/z486/x87/x87_fpu_ucode.mif
+set_global_assignment -name MIF_FILE src/z486/x87/x87_fpu_disp.mif
+set_global_assignment -name MIF_FILE src/z486/x87/x87_fpu_kon.mif
 set_global_assignment -name SYSTEMVERILOG_FILE src/z486/z486_pkg.sv
 set_global_assignment -name SYSTEMVERILOG_FILE src/z486/z486_roms.sv
 set_global_assignment -name SYSTEMVERILOG_FILE src/z486/cpu_throttle.sv
@@ -303,46 +314,51 @@ set_global_assignment -name SYSTEMVERILOG_FILE src/z486/l1_cache.sv
 set_global_assignment -name SYSTEMVERILOG_FILE src/z486/l1_icache.sv
 set_global_assignment -name SYSTEMVERILOG_FILE src/z486/paging_tlb.sv
 set_global_assignment -name SYSTEMVERILOG_FILE src/z486/paging_walker.sv
-set_global_assignment -name SYSTEMVERILOG_FILE src/z486/x87/x87_pkg.sv
-set_global_assignment -name SYSTEMVERILOG_FILE src/z486/x87/x87_ucode_pkg.sv
-set_global_assignment -name SYSTEMVERILOG_FILE src/z486/x87/x87_ucode_rom.sv
-set_global_assignment -name SYSTEMVERILOG_FILE src/z486/x87/x87_sequencer.sv
-set_global_assignment -name SYSTEMVERILOG_FILE src/z486/x87/x87_executor.sv
-set_global_assignment -name SYSTEMVERILOG_FILE src/z486/x87/x87_fp_div.sv
-set_global_assignment -name SYSTEMVERILOG_FILE src/z486/x87/x87_fp_mul.sv
-set_global_assignment -name SYSTEMVERILOG_FILE src/z486/x87/x87_fp_add.sv
-set_global_assignment -name SYSTEMVERILOG_FILE src/z486/x87/x87_transfer_fifo.sv
-set_global_assignment -name SYSTEMVERILOG_FILE src/z486/x87/x87_command_rom.sv
-set_global_assignment -name SYSTEMVERILOG_FILE src/z486/x87/x87_control.sv
+set_global_assignment -name SYSTEMVERILOG_FILE src/z486/x87/x87_fpu_pkg.sv
+set_global_assignment -name SYSTEMVERILOG_FILE src/z486/x87/x87_fpu.sv
 set_global_assignment -name SYSTEMVERILOG_FILE src/z486/z486.sv
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-# --- TNS floorplan experiment: legacy LogicLock region for the CPU (BRAM-light)
-
-
-
-
-
-
-
-
-
-
-
-
-
+# Pure slow-clock (<= 50 MHz clk_soc / CLK_AUDIO / FPGA_CLK1_50) non-CPU modules: AREA + NORMAL register packing
+# (100% of clk_cpu, clk_vga, and clk_hdmi stay pure SPEED + SPARSE AUTO + PACKING_EFFORT LOW!)
+set_instance_assignment -name OPTIMIZATION_TECHNIQUE AREA -to "audio_out:audio_out"
+set_instance_assignment -name QII_AUTO_PACKED_REGISTERS NORMAL -to "audio_out:audio_out"
+set_instance_assignment -name OPTIMIZATION_TECHNIQUE AREA -to "alsa:alsa"
+set_instance_assignment -name QII_AUTO_PACKED_REGISTERS NORMAL -to "alsa:alsa"
+set_instance_assignment -name OPTIMIZATION_TECHNIQUE AREA -to "pll_hdmi_adj:pll_hdmi_adj"
+set_instance_assignment -name QII_AUTO_PACKED_REGISTERS NORMAL -to "pll_hdmi_adj:pll_hdmi_adj"
+set_instance_assignment -name OPTIMIZATION_TECHNIQUE AREA -to "emu:emu|hps_io:hps_io"
+set_instance_assignment -name QII_AUTO_PACKED_REGISTERS NORMAL -to "emu:emu|hps_io:hps_io"
+set_instance_assignment -name OPTIMIZATION_TECHNIQUE AREA -to "emu:emu|system:core|joystick:joystick"
+set_instance_assignment -name QII_AUTO_PACKED_REGISTERS NORMAL -to "emu:emu|system:core|joystick:joystick"
+set_instance_assignment -name OPTIMIZATION_TECHNIQUE AREA -to "emu:emu|system:core|pic:pic"
+set_instance_assignment -name QII_AUTO_PACKED_REGISTERS NORMAL -to "emu:emu|system:core|pic:pic"
+set_instance_assignment -name OPTIMIZATION_TECHNIQUE AREA -to "emu:emu|system:core|iobus_adapter:iobus_adapter"
+set_instance_assignment -name QII_AUTO_PACKED_REGISTERS NORMAL -to "emu:emu|system:core|iobus_adapter:iobus_adapter"
+set_instance_assignment -name OPTIMIZATION_TECHNIQUE AREA -to "emu:emu|hps_ext:hps_ext"
+set_instance_assignment -name QII_AUTO_PACKED_REGISTERS NORMAL -to "emu:emu|hps_ext:hps_ext"
+set_instance_assignment -name OPTIMIZATION_TECHNIQUE AREA -to "emu:emu|cdda:cdda_inst"
+set_instance_assignment -name QII_AUTO_PACKED_REGISTERS NORMAL -to "emu:emu|cdda:cdda_inst"
+set_instance_assignment -name OPTIMIZATION_TECHNIQUE AREA -to "emu:emu|sb_volume:sb_volume_inst"
+set_instance_assignment -name QII_AUTO_PACKED_REGISTERS NORMAL -to "emu:emu|sb_volume:sb_volume_inst"
+set_instance_assignment -name OPTIMIZATION_TECHNIQUE AREA -to "mcp23009:mcp23009"
+set_instance_assignment -name QII_AUTO_PACKED_REGISTERS NORMAL -to "mcp23009:mcp23009"
+set_instance_assignment -name OPTIMIZATION_TECHNIQUE AREA -to "pll_cfg_hdmi:pll_cfg_hdmi"
+set_instance_assignment -name QII_AUTO_PACKED_REGISTERS NORMAL -to "pll_cfg_hdmi:pll_cfg_hdmi"
+set_instance_assignment -name OPTIMIZATION_TECHNIQUE AREA -to "emu:emu|system:core|dma:dma"
+set_instance_assignment -name QII_AUTO_PACKED_REGISTERS NORMAL -to "emu:emu|system:core|dma:dma"
+set_instance_assignment -name OPTIMIZATION_TECHNIQUE AREA -to "emu:emu|system:core|floppy:floppy"
+set_instance_assignment -name QII_AUTO_PACKED_REGISTERS NORMAL -to "emu:emu|system:core|floppy:floppy"
+set_instance_assignment -name OPTIMIZATION_TECHNIQUE AREA -to "emu:emu|system:core|ide:ide0"
+set_instance_assignment -name QII_AUTO_PACKED_REGISTERS NORMAL -to "emu:emu|system:core|ide:ide0"
+set_instance_assignment -name OPTIMIZATION_TECHNIQUE AREA -to "emu:emu|system:core|ide:ide1"
+set_instance_assignment -name QII_AUTO_PACKED_REGISTERS NORMAL -to "emu:emu|system:core|ide:ide1"
+set_instance_assignment -name OPTIMIZATION_TECHNIQUE AREA -to "emu:emu|system:core|pit:pit"
+set_instance_assignment -name QII_AUTO_PACKED_REGISTERS NORMAL -to "emu:emu|system:core|pit:pit"
+set_instance_assignment -name OPTIMIZATION_TECHNIQUE AREA -to "emu:emu|system:core|ps2:ps2"
+set_instance_assignment -name QII_AUTO_PACKED_REGISTERS NORMAL -to "emu:emu|system:core|ps2:ps2"
+set_instance_assignment -name OPTIMIZATION_TECHNIQUE AREA -to "emu:emu|system:core|rtc:rtc"
+set_instance_assignment -name QII_AUTO_PACKED_REGISTERS NORMAL -to "emu:emu|system:core|rtc:rtc"
+set_instance_assignment -name OPTIMIZATION_TECHNIQUE AREA -to "emu:emu|system:core|sound:sound"
+set_instance_assignment -name QII_AUTO_PACKED_REGISTERS NORMAL -to "emu:emu|system:core|sound:sound"
 
 set_instance_assignment -name PARTITION_HIERARCHY root_partition -to | -section_id Top
