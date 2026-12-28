@@ -1,23 +1,25 @@
 # z486 MiSTer core
 
 z486_MiSTer is a PC core for MiSTer built around the
-[z486 CPU](https://github.com/nand2mario/z486), an 80486-class pipelined FPGA
-CPU written in SystemVerilog with integrated x87 floating-point support.
+[z486 CPU](https://github.com/nand2mario/z486), an 80486-class 8-stage
+pipelined FPGA CPU written in SystemVerilog with integrated x87 floating-point
+support.
 
-At 90 MHz (45 MHz SoC bus) on the DE10-Nano, the `20261222` release runs the
-maximum-detail DOOM timedemo at **48.6 FPS**, 3DBench at **106.2 FPS**, PC
-Player Benchmark at **23.5 FPS**, Quake at **16.8 FPS**, and Norton SysInfo at
-**325.6** — early Pentium-75/90 class across DOS, Windows 3.11, Windows 95,
-and Windows NT 4.0.
+At 90 MHz (45 MHz SoC bus) on the DE10-Nano, the `20261228` release runs the
+maximum-detail DOOM timedemo at **54.5 FPS**, 3DBench at **132.8 FPS**, PC
+Player Benchmark at **26.3 FPS**, Quake at **18.2 FPS**, and Norton SysInfo at
+**388.6** — Pentium 90–100 class across DOS, Windows 3.11, Windows 95,
+Windows NT 4.0, DOOM, Quake, and Diablo.
 
-The core uses MiSTer SDRAM for system memory and supports 16, 32, 64, or 128 MB
-configurations. Video hardware provides VGA and ET4000-compatible SVGA modes.
+The core uses the DE10-Nano's on-board 64-bit HPS DDR3 memory for guest RAM
+(supporting 16, 32, 64, or 128 MB configurations) — **no external SDRAM module
+is required**. Video hardware provides VGA and ET4000-compatible SVGA modes.
 
 ## Trying It
 
-z486_MiSTer requires an SDRAM module. The SDRAM XS-D v2.5 module has been
-verified to work. It also requires MiSTer main `MiSTer_20260823` or newer;
-run `Scripts` → `update` before installing the core.
+z486_MiSTer runs on a stock DE10-Nano with no SDRAM add-on required. It
+requires MiSTer main `MiSTer_20260823` or newer; run `Scripts` → `update`
+before installing the core.
 
 Download the latest build from the
 [releases page](https://github.com/nand2mario/z486_MiSTer/releases), then place
