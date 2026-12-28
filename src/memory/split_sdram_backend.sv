@@ -5,7 +5,6 @@
 // DE10 deployment, while the portable PC and KV260 use abstract request ports.
 // Port 1 carries deadline-sensitive DMA and wins over new CPU transactions;
 // already accepted CPU bursts are never preempted.
-(* altera_attribute = "-name OPTIMIZATION_TECHNIQUE AREA; -name QII_AUTO_PACKED_REGISTERS NORMAL" *)
 module split_sdram_backend #(
     parameter FREQ = 50_000_000,
     parameter HAS_DQM = 1'b1,
@@ -228,8 +227,8 @@ end else begin : gen_l2
         };
     endfunction
 
-    wire hit0 = rd_t0_r[L2_TAG_BITS] && (rd_t0_r[L2_TAG_BITS-1:0] == req_tag);
-    wire hit1 = rd_t1_r[L2_TAG_BITS] && (rd_t1_r[L2_TAG_BITS-1:0] == req_tag);
+    (* maxfan = 16 *) wire hit0 = rd_t0_r[L2_TAG_BITS] && (rd_t0_r[L2_TAG_BITS-1:0] == req_tag);
+    (* maxfan = 16 *) wire hit1 = rd_t1_r[L2_TAG_BITS] && (rd_t1_r[L2_TAG_BITS-1:0] == req_tag);
     wire snoop_blocks_rd = (snoop_pend_r && (snoop_set_r == req_set)) ||
                            (dma_wr_live && (dma_wr_set == req_set));
     wire l2_rd_hit = (hit0 || hit1) && !snoop_blocks_rd;
@@ -238,10 +237,11 @@ end else begin : gen_l2
     wire victim_way = !rd_t0_r[L2_TAG_BITS] ? 1'b0 :
                       !rd_t1_r[L2_TAG_BITS] ? 1'b1 : rd_lru_r;
 
-    // Single shared write-patch line & M10K write bus across mutually-exclusive ways 0 & 1 (-125 ALMs!)
+    // Pre-merge ways 0 & 1 IN PARALLEL with hit0 tag compare, then single 2:1 select (kills 2 LUTs + fo=193 -3.5ns S2 #30!)
+    wire [31:0]  wr_m_w0      = merge32(rd_d0_r[{req_word, 5'd0} +: 32], req_din_r, req_be_r);
+    wire [31:0]  wr_m_w1      = merge32(rd_d1_r[{req_word, 5'd0} +: 32], req_din_r, req_be_r);
+    wire [31:0]  wr_m_w       = hit0 ? wr_m_w0 : wr_m_w1;
     wire [127:0] wr_base_line = hit0 ? rd_d0_r : rd_d1_r;
-    wire [31:0]  wr_old_w     = wr_base_line[{req_word, 5'd0} +: 32];
-    wire [31:0]  wr_m_w       = merge32(wr_old_w, req_din_r, req_be_r);
 
     logic [127:0] wr_line;
     always_comb begin

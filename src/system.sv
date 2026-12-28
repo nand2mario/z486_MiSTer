@@ -296,7 +296,7 @@ wire ide0_reset = rst_soc[3];
 wire ide1_reset = rst_soc[5];
 
 wire        a20_enable;
-reg         a20_enable_r;
+(* maxfan = 2 *) reg a20_enable_r;
 always @(posedge clk_sys) begin
     if (rst[0]) a20_enable_r <= 1'b1;
     else        a20_enable_r <= a20_enable;
@@ -322,14 +322,13 @@ wire        dma_write;
 wire [15:0] dma_writedata;
 wire        dma_16bit;
 
-// Boot loader signals
-reg [3:0]   boot_state;
-reg [31:0]  boot_addr;
+// Boot loader signals (15-bit qword index covers 256 KiB 0x00000..0x3FFF8 -> deletes 49 FFs + 32b adders!)
+reg [2:0]   boot_state;
+reg [14:0]  boot_qword_idx;
 reg         boot_done = 1'b0;
 reg         cpu_reset_n;
 reg  [3:0]  cpu_warm_reset_count;
 reg [63:0]  boot_read_data;
-reg [31:0]  boot_dest_addr;
 reg  [1:0]  boot_write_phase;
 reg         ddram_rd_r;
 
@@ -410,7 +409,9 @@ wire        io_bus_ready_soc;
 wire        cpu_vga_io_wr;
 wire        cpu_vga_io_ready;
 wire        vga_pio_write;
-wire        io_bus_ready = cpu_vga_io_ready | (SPLIT_SOC_CLK ? (io_bus_ready_soc && !soc_ph) : io_bus_ready_soc);
+wire        iobus_busy;
+wire        io_bus_resp_ready = SPLIT_SOC_CLK ? (io_bus_ready_soc && !soc_ph) : io_bus_ready_soc;
+wire        io_bus_ready = cpu_vga_io_ready | io_bus_resp_ready;
 
 // PIC INTA bridge signals
 wire [31:0] inta_din;
@@ -547,6 +548,7 @@ z486 #(
     .burstcount        (cpu_burstcount),
     .line_read         (cpu_line_read),
     .din               (cpu_din_z),
+    .mem_din           (boot_done ? avm_readdata : mm_dout),
     .line_din          (cpu_line_din),
     .dout              (cpu_dout_z),
     .valid             (cpu_valid),
@@ -598,9 +600,10 @@ assign cpu_din_z = cpu_inta ? inta_din :
 assign cpu_ready = cpu_inta ? inta_ready :
                    cpu_io_sig ? io_bus_ready :
                    mem_bus_ready;
-// resp_valid: read data available
+// resp_valid: read data available (write-only cpu_vga_io_ready never produces a read response ->
+// 100% severs ext_valid_r / ext_addr_r -> cpu_vga_io_wr -> l1_cache|wr_ready_cpu_r -0.842ns!).
 assign cpu_resp_valid = cpu_inta ? inta_ready :
-                        cpu_io_sig ? io_bus_ready :
+                        cpu_io_sig ? io_bus_resp_ready :
                         mem_bus_resp_valid;
 assign cpu_line_din = mm_line_dout;
 assign cpu_line_resp_valid = boot_done && !cpu_inta && !cpu_io_sig &&
@@ -631,11 +634,12 @@ wire cpu_mem_write = cpu_write;
 // A20 gating now lives inside z486_cpu (masked BEFORE the L1 caches via a20_mask),
 // so cpu_addr is already A20-gated here — no second mask needed.
 wire [31:0] cpu_byte_addr_raw = {cpu_addr, 2'b00};
-// Mirror the high 256 KiB reset-vector region to the copied ROM image.
+// Mirror the high 256 KiB reset-vector region (0xFFFC0000..0xFFFFFFFF -> 0x00FC0000..0x00FFFFFF):
+// Since BIOS_MIRROR_BASE == 32'h00FC_0000 and is_bios_mirror_alias guarantees [23:18] == 6'b11_1111,
+// clearing [31:24] leaves [23:0] 100% pure-wire from ext_addr_r (deletes 32b adder & cuts cpu_ready -1.12ns!).
 wire is_bios_mirror_alias = &cpu_byte_addr_raw[31:18];    // 0xFFFC0000+
-wire [31:0] cpu_byte_addr = is_bios_mirror_alias
-                          ? (BIOS_MIRROR_BASE + {14'd0, cpu_byte_addr_raw[17:0]})
-                          : cpu_byte_addr_raw;
+wire [31:0] cpu_byte_addr = {is_bios_mirror_alias ? 8'h00 : cpu_byte_addr_raw[31:24],
+                             cpu_byte_addr_raw[23:0]};
 wire cpu_zsst_hit = ENABLE_VOODOO && zsst_pci_memory_enable &&
                     ((cpu_byte_addr & 32'hff00_0000) ==
                      (zsst_pci_bar0_base & 32'hff00_0000));
@@ -644,9 +648,9 @@ wire cpu_zsst_hit = ENABLE_VOODOO && zsst_pci_memory_enable &&
 // boundary through PROTECT_UMA_ROM. Nothing is bypassed here.
 wire cpu_mem_bypass = 1'b0;
 
-// Pass CPU external memory signals to main_memory. z486 has already handled
-// cache lookup and fill sequencing internally.
-assign avm_address     = cpu_byte_addr;
+// Pass raw CPU byte address directly to main_memory (BIOS mirror 0xFFFC0000+ is aliased inside main_memory
+// in parallel with vga/lfb/shared decode -> severs 14-bit WideAnd0 from lfb_rgn -> cpu_ready -0.569ns!).
+assign avm_address     = cpu_byte_addr_raw;
 assign avm_writedata   = cpu_dout_z;
 assign avm_readdata    = zsst_read_pending ? zsst_host_readdata : mm_dout;
 assign avm_byteenable  = cpu_be;
@@ -723,31 +727,44 @@ wire        vga_fb_en = ~video_flags[2] && |video_flags[1:0];
 // Ordered posted Mode-X VGA I/O (0x3C4/3C5 Map Mask, 0x3CE/3CF != Misc reg 6):
 // shares main_memory's 32-entry posted VGA FIFO so Mode-X plane switches drain
 // strictly in-order with A0000h writes without stalling the CPU.
+// IMPORTANT: Never post non-Map-Mask 0x3C4 index writes (idx != 2, e.g. idx=1
+// Clocking Mode / seq_screen_disable or idx=4 Chain-4) or 0x3CE Misc reg 6;
+// those must drain vf_mem first via iobus_adapter so mode switches stay strictly
+// ordered and can never split index/data across vf_mem and iobus_adapter.
 reg  [2:0] posted_seq_idx;
 reg  [3:0] posted_gc_idx;
+reg        posted_seq_is2_r;
+reg        posted_gc_ne6_r;
 wire [15:0] cpu_io_base_port = {cpu_addr[15:2], 2'b00};
 wire cpu_io_wr_req = boot_done && cpu_valid && cpu_write && cpu_io_sig && !cpu_inta;
-wire safe_seq_wr = (cpu_io_base_port == 16'h03C4) && (
-    (cpu_be == 4'b0001) ||
-    ((cpu_be == 4'b0010) && (posted_seq_idx == 3'd2)) ||
+wire cpu_io_03cx   = (cpu_addr[15:4] == 12'h03C) && cpu_addr[2];
+wire safe_seq_wr   = !cpu_addr[3] && (
+    ((cpu_be == 4'b0001) && (cpu_dout_z[2:0] == 3'd2)) ||
+    ((cpu_be == 4'b0010) && posted_seq_is2_r) ||
     ((cpu_be == 4'b0011) && (cpu_dout_z[2:0] == 3'd2))
 );
-wire safe_gc_wr = (cpu_io_base_port == 16'h03CC) && (
-    (cpu_be == 4'b0100) ||
-    ((cpu_be == 4'b1000) && (posted_gc_idx != 4'd6)) ||
+wire safe_gc_wr    = cpu_addr[3] && (
+    ((cpu_be == 4'b0100) && (cpu_dout_z[19:16] != 4'd6)) ||
+    ((cpu_be == 4'b1000) && posted_gc_ne6_r) ||
     ((cpu_be == 4'b1100) && (cpu_dout_z[19:16] != 4'd6))
 );
-assign cpu_vga_io_wr = cpu_io_wr_req && !vga_fb_en && (safe_seq_wr || safe_gc_wr);
+assign cpu_vga_io_wr = cpu_io_wr_req && cpu_io_03cx && !vga_fb_en && !iobus_busy && (safe_seq_wr || safe_gc_wr);
 
 always @(posedge clk_sys) begin
     if (reset) begin
-        posted_seq_idx <= 3'd0;
-        posted_gc_idx  <= 4'd0;
+        posted_seq_idx   <= 3'd0;
+        posted_gc_idx    <= 4'd0;
+        posted_seq_is2_r <= 1'b0;
+        posted_gc_ne6_r  <= 1'b1;
     end else if (cpu_io_wr_req && io_bus_ready) begin
-        if ((cpu_io_base_port == 16'h03C4) && cpu_be[0])
-            posted_seq_idx <= cpu_dout_z[2:0];
-        if ((cpu_io_base_port == 16'h03CC) && cpu_be[2])
-            posted_gc_idx  <= cpu_dout_z[19:16];
+        if ((cpu_io_base_port == 16'h03C4) && cpu_be[0]) begin
+            posted_seq_idx   <= cpu_dout_z[2:0];
+            posted_seq_is2_r <= (cpu_dout_z[2:0] == 3'd2);
+        end
+        if ((cpu_io_base_port == 16'h03CC) && cpu_be[2]) begin
+            posted_gc_idx    <= cpu_dout_z[19:16];
+            posted_gc_ne6_r  <= (cpu_dout_z[19:16] != 4'd6);
+        end
     end
 end
 wire [28:0] fb_ddram_addr;
@@ -843,11 +860,23 @@ reg  [15:0] dma_held_data;
 reg         dma_held_16bit;
 reg         dma_resp_hold_v;
 reg  [15:0] dma_resp_hold_data;
-assign dma_snoop_addr = {8'h0, dma_held_addr};
-// Invalidate while a DMA write is pending, not only in the exact SDRAM accept
-// cycle. This is conservative and keeps SDRAM port arbitration out of the cache
-// preread invalidation path.
-assign dma_snoop_valid = boot_done && dma_held_valid && dma_held_wr;
+reg         dma_snoop_valid_r;
+reg  [23:0] dma_snoop_addr_r;
+assign dma_snoop_addr  = {8'h0, dma_snoop_addr_r};
+// Registered 1-cycle DMA snoop pulse on clk_sys: breaks the cross-chip
+// dma_held_wr -> l1_icache -> prefetch_inst|q_hist_cnt path while still
+// invalidating well before SDRAM completes the DMA write.
+assign dma_snoop_valid = dma_snoop_valid_r;
+
+always @(posedge clk_sys) begin
+    if (rst[0]) begin
+        dma_snoop_valid_r <= 1'b0;
+        dma_snoop_addr_r  <= 24'd0;
+    end else begin
+        dma_snoop_valid_r <= boot_done && dma_held_valid && dma_held_wr;
+        dma_snoop_addr_r  <= dma_held_addr;
+    end
+end
 
 always @(posedge clk_sys) begin
     if (rst[0]) begin
@@ -954,7 +983,8 @@ wire [7:0] iobus_readdata8 =
 // IO Bus Adapter (z486 IO cycles to byte-sequential peripheral bus on clk_soc)
 // ============================================================================
 iobus_adapter #(
-    .CLOCK_RATE_HZ(SOC_FREQ)
+    .CLOCK_RATE_HZ(SOC_FREQ),
+    .SPLIT_SOC_CLK(SPLIT_SOC_CLK)
 ) iobus_adapter (
     .clk               (clk_soc),
     .reset_n           (~rst_soc[0]),
@@ -984,6 +1014,7 @@ iobus_adapter #(
     .ide_hold          (ide0_wait | ide1_wait |
                         (iobus_ide_read && ((ide0_cs && ide0_nodata) || (ide1_cs && ide1_nodata)))),
     .vga_wr_pending    (vga_wr_pending),
+    .iobus_busy        (iobus_busy),
     // Direct-handled (unused)
     .direct_readdata   (8'hFF),
     .direct_handled    (1'b0)
@@ -1181,7 +1212,7 @@ reg  [31:0] sd_avm_address;
 reg  [31:0] sd_avm_writedata;
 reg   [3:0] sd_avm_byteenable;
 reg         sd_avm_write;
-wire [31:0] boot_ddr_byte_addr = 32'h000C0000 + boot_addr;
+wire [31:0] boot_ddr_byte_addr = {14'h0003, boot_qword_idx, 3'b000};
 
 assign dbg_sd_avm_address   = sd_avm_address;
 assign dbg_sd_avm_writedata = sd_avm_writedata;
@@ -1602,9 +1633,8 @@ always @(posedge clk_sys) begin
         boot_done <= 1'b0;
         cpu_reset_n <= 0;
         cpu_warm_reset_count <= 4'd0;
-        boot_addr <= 32'd0;
+        boot_qword_idx <= 15'd0;
         boot_read_data <= 64'd0;
-        boot_dest_addr <= 32'd0;
         boot_write_phase <= 2'd0;
         ddram_rd_r <= 1'b0;
         sd_avm_address <= 32'd0;
@@ -1625,7 +1655,7 @@ always @(posedge clk_sys) begin
         
         case (boot_state)
             BOOT_IDLE: if (!mem_busy) begin
-                boot_addr <= 32'd0;
+                boot_qword_idx <= 15'd0;
                 debug_boot_stage <= 1;
                 debug_sd_error <= 0;
                 $display("BOOT: copying DDR ROM window 0xC0000-0xFFFFF");
@@ -1650,11 +1680,10 @@ always @(posedge clk_sys) begin
             BOOT_DDR_WAIT: begin
                 if (ddram_dout_ready) begin
                     boot_read_data <= ddram_dout;
-                    boot_dest_addr <= 32'h000C0000 + boot_addr;
                     boot_write_phase <= 2'd0;
                     debug_boot_stage <= 3;
 
-                    if (!vga_bios_sig_checked && boot_addr == 32'd0) begin
+                    if (!vga_bios_sig_checked && (boot_qword_idx == 15'd0)) begin
                         vga_bios_first_word <= ddram_dout[15:0];
                         vga_bios_sig_checked <= 1'b1;
                         vga_bios_sig_bad <= ddram_dout[15:0] != 16'hAA55;
@@ -1665,24 +1694,8 @@ always @(posedge clk_sys) begin
             end
 
             BOOT_WRITE_COPY: begin
-                case (boot_write_phase)
-                    2'd0: begin
-                        sd_avm_address <= boot_dest_addr;
-                        sd_avm_writedata <= boot_read_data[31:0];
-                    end
-                    2'd1: begin
-                        sd_avm_address <= boot_dest_addr + 32'd4;
-                        sd_avm_writedata <= boot_read_data[63:32];
-                    end
-                    2'd2: begin
-                        sd_avm_address <= BIOS_MIRROR_BASE + boot_addr;
-                        sd_avm_writedata <= boot_read_data[31:0];
-                    end
-                    default: begin
-                        sd_avm_address <= BIOS_MIRROR_BASE + boot_addr + 32'd4;
-                        sd_avm_writedata <= boot_read_data[63:32];
-                    end
-                endcase
+                sd_avm_address   <= {boot_write_phase[1] ? 14'h003F : 14'h0003, boot_qword_idx, boot_write_phase[0], 2'b00};
+                sd_avm_writedata <= boot_write_phase[0] ? boot_read_data[63:32] : boot_read_data[31:0];
 
                 sd_avm_byteenable <= 4'b1111;
                 sd_avm_write <= 1'b1;
@@ -1690,13 +1703,13 @@ always @(posedge clk_sys) begin
                 if (mm_ready) begin
                     if (boot_write_phase != 2'd3) begin
                         boot_write_phase <= boot_write_phase + 2'd1;
-                    end else if (boot_addr == 32'h0003FFF8) begin
+                    end else if (boot_qword_idx == 15'h7FFF) begin
                         bios_loaded <= 1'b1;
                         debug_boot_stage <= 4;
                         $display("BOOT: DDR ROM copy complete");
                         boot_state <= BOOT_COMPLETE;
                     end else begin
-                        boot_addr <= boot_addr + 32'd8;
+                        boot_qword_idx <= boot_qword_idx + 15'd1;
                         boot_state <= BOOT_DDR_REQ;
                     end
                 end

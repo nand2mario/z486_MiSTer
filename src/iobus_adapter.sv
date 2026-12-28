@@ -14,6 +14,7 @@
 
 module iobus_adapter #(
     parameter integer CLOCK_RATE_HZ = 50_000_000,
+    parameter bit     SPLIT_SOC_CLK = 1'b0,
     // 8 MHz ISA: six BCLKs for an 8-bit transfer, plus six BCLKs
     // of command recovery (a conservative, programmable chipset timing).
     parameter integer OPL_ISA_BCLKS = 12
@@ -50,6 +51,7 @@ module iobus_adapter #(
 
     // VGA/SVGA posted write FIFO active indicator (orders VGA I/O 0x3B0-0x3DF after writes)
     input              vga_wr_pending,
+    output wire        iobus_busy,
 
     // (direct_handled removed - all ports go through byte FSM for simplicity)
     input       [7:0]  direct_readdata,   // unused, kept for port compatibility
@@ -92,6 +94,7 @@ reg [3:0]  active_be;    // byte enables to process
 reg        is_read;      // 1=read, 0=write
 reg [31:0] write_data;   // captured write data
 reg [31:0] read_accum;   // accumulated read data
+reg        cap_done;     // read byte already latched (before trailing ISA recovery wait)
 // Extend only the OPL/SB FM port cycles, not the peripheral strobe.
 // Round up to whole system clocks; two cycles are already spent in the FSM.
 localparam integer OPL_CYCLE_CLKS = (CLOCK_RATE_HZ * OPL_ISA_BCLKS + 7_999_999) / 8_000_000;
@@ -111,7 +114,13 @@ function automatic is_isa_paced_port(input [15:0] port_addr);
     end
 endfunction
 
-reg        was_active;   // Guard: prevent re-triggering until CPU deasserts IO signals
+// Guard against re-triggering on the single cycle after cpu_io_ready in 1:1
+// clock mode. In 2:1 SPLIT_SOC_CLK mode, io_bus_ready fires on the !soc_ph
+// half-cycle strictly BEFORE the next clk_soc edge, so any request asserted on
+// the next clk_soc edge is already a new transaction (setting was_active there
+// would deadlock back-to-back I/O instructions).
+reg        was_active;
+assign     iobus_busy = (state != S_IDLE);
 
 // Combinational: port address
 wire [15:0] base_port = {cpu_addr, 2'b00};
@@ -157,6 +166,7 @@ always @(posedge clk) begin
         ide_write <= 1'b0;
         was_active <= 1'b0;
         opl_wait <= 0;
+        cap_done <= 1'b0;
     end else begin
         // Deassert strobes by default
         io_read <= 1'b0;
@@ -168,7 +178,7 @@ always @(posedge clk) begin
         case (state)
             S_IDLE: begin
                 if (was_active && (cpu_io_rd || cpu_io_wr))
-                    was_active <= 1'b1;
+                    was_active <= !SPLIT_SOC_CLK;
                 else if (was_active)
                     was_active <= 1'b0;
                 else if ((cpu_io_rd || cpu_io_wr) && !vga_io_hold) begin
@@ -208,6 +218,7 @@ always @(posedge clk) begin
             S_ISSUE0: begin
                 if (active_be[0]) begin
                     opl_wait <= is_isa_paced_port(byte_addr[15:0]) ? OPL_EXTRA_CLKS[OPL_WAIT_BITS-1:0] : {OPL_WAIT_BITS{1'b0}};
+                    cap_done <= 1'b0;
                     if (is_read)
                         io_read <= 1'b1;
                     else begin
@@ -227,10 +238,13 @@ always @(posedge clk) begin
             end
 
             S_WAIT0: begin
-                if (opl_wait != 0) begin
-                    opl_wait <= opl_wait - 1'b1;
-                end else if (is_read) begin
+                if (is_read) begin
+                    // Capture peripheral io_readdata immediately on the cycle after io_read
+                    // before counting down any ISA recovery wait (prevents losing destructive
+                    // reads such as SB16 DSP 0x22A where sound.v shifts the FIFO after 1 cycle).
                     state <= S_CAP0;
+                end else if (opl_wait != 0) begin
+                    opl_wait <= opl_wait - 1'b1;
                 end else if (active_be[1]) begin
                     state <= S_ISSUE1;
                 end else if (active_be[2]) begin
@@ -240,23 +254,28 @@ always @(posedge clk) begin
                 end else begin
                     cpu_dout <= read_accum;
                     cpu_io_ready <= 1'b1;
-                    was_active <= 1'b1;
+                    was_active <= !SPLIT_SOC_CLK;
                     state <= S_IDLE;
                 end
             end
 
             S_CAP0: begin
-                read_accum[7:0] <= io_readdata;
-                if (active_be[1]) begin
+                if (!cap_done) begin
+                    read_accum[7:0] <= io_readdata;
+                    cap_done <= 1'b1;
+                end
+                if (opl_wait != 0) begin
+                    opl_wait <= opl_wait - 1'b1;
+                end else if (active_be[1]) begin
                     state <= S_ISSUE1;
                 end else if (active_be[2]) begin
                     state <= S_ISSUE2;
                 end else if (active_be[3]) begin
                     state <= S_ISSUE3;
                 end else begin
-                    cpu_dout <= {read_accum[31:8], io_readdata};
+                    cpu_dout <= {read_accum[31:8], cap_done ? read_accum[7:0] : io_readdata};
                     cpu_io_ready <= 1'b1;
-                    was_active <= 1'b1;
+                    was_active <= !SPLIT_SOC_CLK;
                     state <= S_IDLE;
                 end
             end
@@ -267,6 +286,7 @@ always @(posedge clk) begin
             S_ISSUE1: begin
                 if (active_be[1]) begin
                     opl_wait <= is_isa_paced_port(byte_addr[15:0] + 16'd1) ? OPL_EXTRA_CLKS[OPL_WAIT_BITS-1:0] : {OPL_WAIT_BITS{1'b0}};
+                    cap_done <= 1'b0;
                     if (is_read)
                         io_read <= 1'b1;
                     else begin
@@ -284,10 +304,10 @@ always @(posedge clk) begin
             end
 
             S_WAIT1: begin
-                if (opl_wait != 0) begin
-                    opl_wait <= opl_wait - 1'b1;
-                end else if (is_read) begin
+                if (is_read) begin
                     state <= S_CAP1;
+                end else if (opl_wait != 0) begin
+                    opl_wait <= opl_wait - 1'b1;
                 end else if (active_be[2]) begin
                     state <= S_ISSUE2;
                 end else if (active_be[3]) begin
@@ -295,21 +315,26 @@ always @(posedge clk) begin
                 end else begin
                     cpu_dout <= read_accum;
                     cpu_io_ready <= 1'b1;
-                    was_active <= 1'b1;
+                    was_active <= !SPLIT_SOC_CLK;
                     state <= S_IDLE;
                 end
             end
 
             S_CAP1: begin
-                read_accum[15:8] <= io_readdata;
-                if (active_be[2]) begin
+                if (!cap_done) begin
+                    read_accum[15:8] <= io_readdata;
+                    cap_done <= 1'b1;
+                end
+                if (opl_wait != 0) begin
+                    opl_wait <= opl_wait - 1'b1;
+                end else if (active_be[2]) begin
                     state <= S_ISSUE2;
                 end else if (active_be[3]) begin
                     state <= S_ISSUE3;
                 end else begin
-                    cpu_dout <= {read_accum[31:16], io_readdata, read_accum[7:0]};
+                    cpu_dout <= {read_accum[31:16], cap_done ? read_accum[15:8] : io_readdata, read_accum[7:0]};
                     cpu_io_ready <= 1'b1;
-                    was_active <= 1'b1;
+                    was_active <= !SPLIT_SOC_CLK;
                     state <= S_IDLE;
                 end
             end
@@ -320,6 +345,7 @@ always @(posedge clk) begin
             S_ISSUE2: begin
                 if (active_be[2]) begin
                     opl_wait <= is_isa_paced_port(byte_addr[15:0] + 16'd2) ? OPL_EXTRA_CLKS[OPL_WAIT_BITS-1:0] : {OPL_WAIT_BITS{1'b0}};
+                    cap_done <= 1'b0;
                     if (is_read)
                         io_read <= 1'b1;
                     else begin
@@ -335,28 +361,33 @@ always @(posedge clk) begin
             end
 
             S_WAIT2: begin
-                if (opl_wait != 0) begin
-                    opl_wait <= opl_wait - 1'b1;
-                end else if (is_read) begin
+                if (is_read) begin
                     state <= S_CAP2;
+                end else if (opl_wait != 0) begin
+                    opl_wait <= opl_wait - 1'b1;
                 end else if (active_be[3]) begin
                     state <= S_ISSUE3;
                 end else begin
                     cpu_dout <= read_accum;
                     cpu_io_ready <= 1'b1;
-                    was_active <= 1'b1;
+                    was_active <= !SPLIT_SOC_CLK;
                     state <= S_IDLE;
                 end
             end
 
             S_CAP2: begin
-                read_accum[23:16] <= io_readdata;
-                if (active_be[3]) begin
+                if (!cap_done) begin
+                    read_accum[23:16] <= io_readdata;
+                    cap_done <= 1'b1;
+                end
+                if (opl_wait != 0) begin
+                    opl_wait <= opl_wait - 1'b1;
+                end else if (active_be[3]) begin
                     state <= S_ISSUE3;
                 end else begin
-                    cpu_dout <= {read_accum[31:24], io_readdata, read_accum[15:0]};
+                    cpu_dout <= {read_accum[31:24], cap_done ? read_accum[23:16] : io_readdata, read_accum[15:0]};
                     cpu_io_ready <= 1'b1;
-                    was_active <= 1'b1;
+                    was_active <= !SPLIT_SOC_CLK;
                     state <= S_IDLE;
                 end
             end
@@ -367,6 +398,7 @@ always @(posedge clk) begin
             S_ISSUE3: begin
                 if (active_be[3]) begin
                     opl_wait <= is_isa_paced_port(byte_addr[15:0] + 16'd3) ? OPL_EXTRA_CLKS[OPL_WAIT_BITS-1:0] : {OPL_WAIT_BITS{1'b0}};
+                    cap_done <= 1'b0;
                     if (is_read)
                         io_read <= 1'b1;
                     else begin
@@ -380,24 +412,31 @@ always @(posedge clk) begin
             end
 
             S_WAIT3: begin
-                if (opl_wait != 0) begin
-                    opl_wait <= opl_wait - 1'b1;
-                end else if (is_read) begin
+                if (is_read) begin
                     state <= S_CAP3;
+                end else if (opl_wait != 0) begin
+                    opl_wait <= opl_wait - 1'b1;
                 end else begin
                     cpu_dout <= read_accum;
                     cpu_io_ready <= 1'b1;
-                    was_active <= 1'b1;
+                    was_active <= !SPLIT_SOC_CLK;
                     state <= S_IDLE;
                 end
             end
 
             S_CAP3: begin
-                read_accum[31:24] <= io_readdata;
-                cpu_dout <= {io_readdata, read_accum[23:0]};
-                cpu_io_ready <= 1'b1;
-                was_active <= 1'b1;
-                state <= S_IDLE;
+                if (!cap_done) begin
+                    read_accum[31:24] <= io_readdata;
+                    cap_done <= 1'b1;
+                end
+                if (opl_wait != 0) begin
+                    opl_wait <= opl_wait - 1'b1;
+                end else begin
+                    cpu_dout <= {cap_done ? read_accum[31:24] : io_readdata, read_accum[23:0]};
+                    cpu_io_ready <= 1'b1;
+                    was_active <= !SPLIT_SOC_CLK;
+                    state <= S_IDLE;
+                end
             end
 
             // ================================================================
@@ -406,7 +445,7 @@ always @(posedge clk) begin
             S_DONE: begin
                 cpu_dout <= read_accum;
                 cpu_io_ready <= 1'b1;
-                was_active <= 1'b1;
+                was_active <= !SPLIT_SOC_CLK;
                 state <= S_IDLE;
             end
 
@@ -422,7 +461,7 @@ always @(posedge clk) begin
                 if (is_read)
                     cpu_dout <= ide_readdata;
                 cpu_io_ready <= 1'b1;
-                was_active <= 1'b1;
+                was_active <= !SPLIT_SOC_CLK;
                 state <= S_IDLE;
             end
         endcase

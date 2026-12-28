@@ -141,6 +141,16 @@ test-vga-corner-cases: $(OBJ_DIR)/Vtb_vga_corner_cases
 
 test: test-vga-corner-cases
 
+.PHONY: test-ddr3-guest-backend
+test-ddr3-guest-backend: $(OBJ_DIR)/Vtb_ddr3_guest_backend
+	./$(OBJ_DIR)/Vtb_ddr3_guest_backend
+
+test: test-ddr3-guest-backend
+
+$(OBJ_DIR)/Vtb_ddr3_guest_backend: tb_ddr3_guest_backend.sv ../src/memory/ddr3_guest_backend.sv ../src/memory/ddram_sim.sv | $(OBJ_DIR)
+	$(VERILATOR) --binary --timing -Wno-fatal --Mdir $(OBJ_DIR)/ddr3_guest_backend \
+		--top-module tb_ddr3_guest_backend $^ -o ../Vtb_ddr3_guest_backend
+
 .PHONY: test-sound-dsp
 test-sound-dsp: $(OBJ_DIR)/Vtb_sound_dsp
 	./$(OBJ_DIR)/Vtb_sound_dsp

@@ -219,6 +219,10 @@ localparam integer REFRESH_CNT_W = (REFRESH_CYCLES < 2) ? 1 : $clog2(REFRESH_CYC
 reg cfg_now;
 
 reg [4:0]  cycle;             // small scheduler counter (saturates)
+reg        cyc_is_0_r;
+reg        cyc_ge_rcd_r;
+reg        cyc_eq_rcd_r;
+reg        cyc_eq_rcd1_r;
 reg [26:0] addr_buf;
 reg [31:0] din_buf;
 reg [3:0]  be_buf;
@@ -273,6 +277,7 @@ always @(posedge clk) begin
     reg req_wr;
     reg [3:0] req_burst;
     reg req_wrap;
+    reg [4:0] cycle_nxt;
 
     // defaults each cycle
     cmd               <= CMD_NOP;
@@ -282,7 +287,7 @@ always @(posedge clk) begin
     ready_pulse    <= 3'b000;
 
     // saturating cycle counter
-    cycle <= (cycle == 5'd31) ? cycle : (cycle + 5'd1);
+    cycle_nxt = (cycle == 5'd31) ? cycle : (cycle + 5'd1);
     refresh_cnt <= refresh_cnt + 1'b1;
 
     // Audio DMA has a sample deadline; a sustained CPU stream must not starve
@@ -321,8 +326,8 @@ always @(posedge clk) begin
     // Power-on wait → CONFIG sequence
     INIT: begin
         if (cfg_now) begin
-            state  <= CONFIG;
-            cycle  <= 5'd0;
+            state     <= CONFIG;
+            cycle_nxt = 5'd0;
         end
         busy_buf <= 1'b1;
         dq_oen   <= 1'b1;     // tri-state DQ during init
@@ -331,7 +336,7 @@ always @(posedge clk) begin
     CONFIG: begin
         SDRAM_nCS <= init_chip;
         // t=0: PRECHG ALL
-        if (cycle == 5'd0) begin
+        if (cyc_is_0_r) begin
             cmd   <= CMD_PreCharge;
             a[10] <= 1'b1;                // precharge all
         end
@@ -352,7 +357,7 @@ always @(posedge clk) begin
         if (cycle == (T_RP+T_RC+T_RC+T_MRD)) begin
             if ((sdram_size == 2'd3) && !init_chip) begin
                 init_chip <= 1'b1;
-                cycle <= 5'd0;
+                cycle_nxt = 5'd0;
             end else begin
                 init_chip <= 1'b0;
                 SDRAM_nCS <= 1'b0;
@@ -371,7 +376,7 @@ always @(posedge clk) begin
             SDRAM_nCS   <= 1'b0;
             refresh_cnt <= 0;
             busy_buf    <= 1'b1;
-            cycle       <= 5'd1;
+            cycle_nxt   = 5'd1;
             state       <= REFRESH;
         end else if (new_req) begin
             // Latch request and pulse accepted
@@ -389,7 +394,7 @@ always @(posedge clk) begin
             SDRAM_BA  <= sdram_size[1] ? req_addr[25:24] : req_addr[24:23];
             a         <= sdram_size[1] ? req_addr[23:11] : req_addr[22:10];
             busy_buf  <= 1'b1;
-            cycle     <= 5'd1;
+            cycle_nxt = 5'd1;
 
             if (req_wr) begin
                 if (!HAS_DQM && (req_be == 4'b0011)) begin
@@ -438,7 +443,7 @@ always @(posedge clk) begin
     // Each READ returns one 16-bit half. We compose 32-bit words from pairs.
     READ: begin
         // Issue CAS READ one per cycle once T_RCD reached
-        if ((cycle >= T_RCD) && (rd_issued < rd_total_halfs)) begin
+        if (cyc_ge_rcd_r && (rd_issued < rd_total_halfs)) begin
             automatic reg [9:0] col16;
             cmd      <= CMD_Read;
             SDRAM_nCS <= req_chip_buf;
@@ -482,7 +487,7 @@ always @(posedge clk) begin
 
     // Boards without DQM must read the original dword and merge bytes locally.
     RMW_READ: begin
-        if ((cycle >= T_RCD) && (rmw_issued < rmw_total_reads)) begin
+        if (cyc_ge_rcd_r && (rmw_issued < rmw_total_reads)) begin
             automatic reg [9:0] col16;
             automatic reg       half_sel;
             half_sel = (rmw_read_halfs == 2'b10) ? 1'b1 :
@@ -515,11 +520,11 @@ always @(posedge clk) begin
             rmw_old_data <= old_word;
 
             if (rmw_received + 2'd1 == rmw_total_reads) begin
-                din_buf <= byte_merge(old_word, din_buf, be_buf);
-                be_buf  <= (wr_halfs == 2'b01) ? 4'b0011 :
-                           (wr_halfs == 2'b10) ? 4'b1100 : 4'b1111;
-                state   <= RMW_ACT;
-                cycle   <= 5'd0;
+                din_buf   <= byte_merge(old_word, din_buf, be_buf);
+                be_buf    <= (wr_halfs == 2'b01) ? 4'b0011 :
+                             (wr_halfs == 2'b10) ? 4'b1100 : 4'b1111;
+                state     <= RMW_ACT;
+                cycle_nxt = 5'd0;
             end
             rmw_received <= rmw_received + 2'd1;
         end
@@ -527,13 +532,13 @@ always @(posedge clk) begin
 
     // Re-open the row after the auto-precharged RMW read, then do a full-word write.
     RMW_ACT: begin
-        if (cycle == 5'd0) begin
-            cmd      <= CMD_BankActivate;
+        if (cyc_is_0_r) begin
+            cmd       <= CMD_BankActivate;
             SDRAM_nCS <= req_chip_buf;
-            SDRAM_BA <= req_large_buf ? addr_buf[25:24] : addr_buf[24:23];
-            a        <= req_large_buf ? addr_buf[23:11] : addr_buf[22:10];
-            cycle    <= 5'd1;
-            state    <= WRITE;
+            SDRAM_BA  <= req_large_buf ? addr_buf[25:24] : addr_buf[24:23];
+            a         <= req_large_buf ? addr_buf[23:11] : addr_buf[22:10];
+            cycle_nxt = 5'd1;
+            state     <= WRITE;
         end
     end
 
@@ -541,7 +546,7 @@ always @(posedge clk) begin
     // partial byte writes are converted to the smallest safe half-word write.
     WRITE: begin
         // low half at T_RCD
-        if (cycle == T_RCD && wr_halfs[0]) begin
+        if (cyc_eq_rcd_r && wr_halfs[0]) begin
             cmd      <= CMD_Write;
             SDRAM_nCS <= req_chip_buf;
             SDRAM_BA <= req_large_buf ? addr_buf[25:24] : addr_buf[24:23];
@@ -554,8 +559,8 @@ always @(posedge clk) begin
         end
 
         // high half can immediately follow the low half; no idle bubble needed.
-        if ((cycle == T_RCD && !wr_halfs[0] && wr_halfs[1]) ||
-            (cycle == (T_RCD+1) && wr_halfs == 2'b11)) begin
+        if ((cyc_eq_rcd_r && !wr_halfs[0] && wr_halfs[1]) ||
+            (cyc_eq_rcd1_r && wr_halfs == 2'b11)) begin
             cmd      <= CMD_Write;
             SDRAM_nCS <= req_chip_buf;
             SDRAM_BA <= req_large_buf ? addr_buf[25:24] : addr_buf[24:23];
@@ -606,7 +611,7 @@ always @(posedge clk) begin
         a          <= 13'd0;
         cmd        <= CMD_NOP;
 
-        cycle      <= 5'd0;
+        cycle_nxt  = 5'd0;
         refresh_cnt<= {REFRESH_CNT_W{1'b0}};
         rmw_issued <= 2'd0;
         rmw_received <= 2'd0;
@@ -631,6 +636,12 @@ always @(posedge clk) begin
         data_resp_pulse <= 1'b0;
         burst_done_pulse <= 1'b0;
     end
+
+    cycle         <= cycle_nxt;
+    cyc_is_0_r    <= (cycle_nxt == 5'd0);
+    cyc_ge_rcd_r  <= (cycle_nxt >= T_RCD);
+    cyc_eq_rcd_r  <= (cycle_nxt == T_RCD);
+    cyc_eq_rcd1_r <= (cycle_nxt == (T_RCD + 1));
 end
 
 // Generate cfg_now pulse after initialization delay (normally 200us)

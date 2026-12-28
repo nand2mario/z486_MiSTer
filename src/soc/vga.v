@@ -158,7 +158,6 @@ endgenerate
 
 endmodule
 
-(* altera_attribute = "-name OPTIMIZATION_TECHNIQUE AREA" *)
 module vga #(
 	parameter USE_URAM = 1'b0,
 	parameter ONDEMAND_SCANOUT = 1'b0
