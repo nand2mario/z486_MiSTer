@@ -28,7 +28,7 @@ module tb_ne2000_split_clock;
     wire        io_read, io_write;
     wire  [7:0] io_wd, io_rd;
 
-    iobus_adapter #(.CLOCK_RATE_HZ(45_000_000)) adapter (
+    iobus_adapter #(.CLOCK_RATE_HZ(45_000_000), .SPLIT_SOC_CLK(1'b1)) adapter (
         .clk(clk_soc), .reset_n(!rst), .cpu_addr(a), .cpu_be(be), .cpu_din(din), .cpu_dout(dout),
         .cpu_io_rd(rd), .cpu_io_wr(wr), .cpu_io_ready(ready),
         .io_address(io_address), .io_address_next(), .io_address_load(),

@@ -160,6 +160,16 @@ $(OBJ_DIR)/Vtb_ddr3_guest_backend: tb_ddr3_guest_backend.sv ../src/memory/ddr3_g
 	$(VERILATOR) --binary --timing -Wno-fatal --Mdir $(OBJ_DIR)/ddr3_guest_backend \
 		--top-module tb_ddr3_guest_backend $^ -o ../Vtb_ddr3_guest_backend
 
+.PHONY: test-netbridge-ddr3-share
+test-netbridge-ddr3-share: $(OBJ_DIR)/Vtb_netbridge_ddr3_share
+	./$(OBJ_DIR)/Vtb_netbridge_ddr3_share
+
+test: test-netbridge-ddr3-share
+
+$(OBJ_DIR)/Vtb_netbridge_ddr3_share: tb_netbridge_ddr3_share.sv ../src/soc/netbridge/netbridge_ddram_arb.sv ../src/memory/ddr3_guest_backend.sv ../src/memory/ddram_sim.sv | $(OBJ_DIR)
+	$(VERILATOR) --binary --timing -Wno-fatal --Mdir $(OBJ_DIR)/netbridge_ddr3_share \
+		--top-module tb_netbridge_ddr3_share $^ -o ../Vtb_netbridge_ddr3_share
+
 .PHONY: test-sound-dsp
 test-sound-dsp: $(OBJ_DIR)/Vtb_sound_dsp
 	./$(OBJ_DIR)/Vtb_sound_dsp
